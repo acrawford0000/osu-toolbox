@@ -126,11 +126,97 @@ fn individual_lazer_fun_mods_match_the_score_filter_in_strict_mode() {
         assert_eq!(
             candidates
                 .into_iter()
-                .filter(|display| mods.matches(display))
+                .filter(|display| mods.matches(display, 0))
                 .collect::<Vec<_>>(),
             expected
         );
     }
+}
+
+#[test]
+fn lazer_fun_group_checks_each_played_ruleset_before_paging() {
+    let group = |values: &[&str], strict: bool| {
+        serde_json::from_value::<ReplayModFilter>(
+            serde_json::json!({"values":values,"strict":strict,"anyFun":true}),
+        )
+        .unwrap()
+    };
+    let only = group(&[], false);
+    assert!(only.valid());
+    assert!(!group(&["NM"], false).valid());
+    assert!(!group(&["BR"], true).valid());
+    for (display, modes) in [
+        ("BR", &[0][..]),
+        ("AD", &[0]),
+        ("FF", &[2]),
+        ("SY", &[0, 2]),
+        ("AS", &[0, 1, 3]),
+        ("WU", &[0, 1, 2, 3]),
+        ("NM", &[]),
+        ("Unknown", &[]),
+        ("ZZ", &[]),
+    ] {
+        for mode in 0..=4 {
+            assert_eq!(
+                only.matches(display, mode),
+                modes.contains(&mode),
+                "{display} {mode}"
+            );
+        }
+    }
+    let both = group(&["HD"], false);
+    assert!(both.matches("HDADDT", 0));
+    assert!(!both.matches("ADDT", 0));
+    assert!(!both.matches("HDDT", 0));
+
+    let fixture = Fixture::new();
+    let lazer = fixture.install("lazer");
+    super::super::table(&fixture.db).unwrap();
+    fs::create_dir(lazer.join("files")).unwrap();
+    for index in 0..=CANDIDATES + 1 {
+        let mut play = score("lazer");
+        play.id = format!("lazer:{index:04}");
+        play.map_hash = format!("{index:032x}");
+        play.mods = 8;
+        play.mods_display = "HDBR".into();
+        play.gameplay_lazer = true;
+        if index <= CANDIDATES {
+            play.mode = 1;
+            play.date = "2018-01-01T00:00:00Z".into();
+        } else {
+            let file = lazer.join("files/verified");
+            fs::write(&file, replay_bytes(&play, 30_000_000)).unwrap();
+            fixture
+                .db
+                .execute(
+                    "INSERT INTO replay_locations(id,source_key,path) VALUES(?1,?2,?3)",
+                    params![
+                        play.id,
+                        sources::key("lazer", &lazer),
+                        file.to_str().unwrap()
+                    ],
+                )
+                .unwrap();
+        }
+        fixture.add(&play);
+    }
+    let page = fixture
+        .profile
+        .search_scoped_replays(
+            "",
+            None,
+            None,
+            ReplayScope {
+                mods: Some(&both),
+                ..Default::default()
+            },
+            Some("history"),
+            0,
+        )
+        .unwrap();
+    assert_eq!(page.rows.len(), 1);
+    assert_eq!(page.rows[0].mode, 0);
+    assert!(page.next.is_none());
 }
 
 #[test]
@@ -548,7 +634,9 @@ fn export_stats_follow_one_canonical_play_and_refresh_without_reindexing() {
     let mut play = score("lazer");
     play.date = "2026-02-20T01:55:59.492694300Z".into();
     play.mods = 64;
-    play.mods_json = r#"[{"acronym":"DT","settings":{"speed_change":1.25}}]"#.into();
+    play.mods_json =
+        r#"[{"acronym":"DT","settings":{"speed_change":1.25}},{"acronym":"BR"}]"#.into();
+    play.mods_display = "DTBR".into();
     // The first lazer header has no legacy accuracy or required extension.
     fs::write(folder.join("export.osr"), replay_bytes(&play, 30_000_000)).unwrap();
     let read = || {
@@ -567,6 +655,29 @@ fn export_stats_follow_one_canonical_play_and_refresh_without_reindexing() {
         }
     };
     let empty = read();
+    let fun = || {
+        let mods = serde_json::from_value(serde_json::json!({
+            "values": ["DT"], "strict": false, "anyFun": true,
+        }))
+        .unwrap();
+        fixture
+            .profile
+            .search_scoped_replays(
+                "",
+                None,
+                None,
+                ReplayScope {
+                    mods: Some(&mods),
+                    ..Default::default()
+                },
+                Some("exports"),
+                0,
+            )
+            .unwrap()
+            .rows
+            .len()
+    };
+    assert_eq!(fun(), 0);
     assert!(empty.pp.is_none() && empty.accuracy.is_none());
     assert!(empty.rate.is_none() && empty.mapper.is_empty());
     play.date = "2026-02-20T01:55:59.492+00:00".into();
@@ -582,6 +693,7 @@ fn export_stats_follow_one_canonical_play_and_refresh_without_reindexing() {
     fixture.add(&play);
     // A pending selected calculator must never fall back to the base value.
     let pending = read();
+    assert_eq!(fun(), 1);
     assert_eq!(pending.accuracy, play.accuracy);
     assert_eq!(pending.pp, None);
     assert_eq!(pending.rate, Some(1.25));
@@ -625,6 +737,7 @@ fn export_stats_follow_one_canonical_play_and_refresh_without_reindexing() {
     alias.pp = Some(10.0);
     fixture.add(&alias);
     let ambiguous = read();
+    assert_eq!(fun(), 0);
     assert!(ambiguous.pp.is_none() && ambiguous.accuracy.is_none());
     assert_eq!(filtered("ar", 10.), 0);
     assert_eq!(filtered("stars", 6.), 0);

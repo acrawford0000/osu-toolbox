@@ -360,7 +360,7 @@ impl Profile {
                 };
                 if filter
                     .mods
-                    .is_some_and(|mods| !mods.matches(&row.mods_display))
+                    .is_some_and(|mods| !mods.matches(&row.mods_display, row.mode))
                     || !filter
                         .comparisons
                         .iter()

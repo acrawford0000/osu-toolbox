@@ -43,6 +43,8 @@ The Tauri [analysis cursor](../replay-viewer.md#reviewing-and-comparing) uses th
 
 Auto only uses ComparisonFields and the shared catalog's base difficulty index. Recording filters still use played values. The unified Toolbox browser fixtures cover the query switch, missing values, paging, exact-recording return focus and four-mode discovery. The native catalog fixture covers partial indexing and ordered results without scores. Large-library latency and packaged picker behavior remain unverified.
 
+The [Fun mods condition](../search.md#mod-filters) uses each recording's ruleset. Native fixtures cover the first match beyond the candidate limit and an export with missing, unique and ambiguous score evidence. Any active mod constraint limits the picker to recordings. Keep activation of the group separate from the individual mod boxes.
+
 Keep the approved inspector and linked-window layouts. The comparison roster covers ten tracks including grid owners. Floating inputs use the whole app window at Dalton’s request. Verify via the synthetic session and viewer browser specs in both hosts. Check linked pairs, local timeline offsets, the independent Studio settings and the experimental standard overlay. Four-mode discovery requires verified audio alignment and uses Auto for missing recordings. Shared Standard and Catch fields request only the additional installed cursor or catcher assets. Full skins are restored for split views. Preferences migrate in place and Studio playback settings stay separate. Native desktop performance with ten independent recordings remains unverified. Screenshot review precedes any release decision.
 
 ## Dense standard Auto playback

@@ -50,6 +50,8 @@ The [design review and parser assessment](replay-viewer-design/Plan.md) records 
 
 ## Filter recordings in Toolbox
 
+Under **More mods**, choose individual [lazer Fun mods](search.md#mod-filters) such as BR or AD. Combining two choices requires both on one recording. An export without known mods cannot match a mod filter.
+
 Open **Search replays → Filters**. The panel opens below the search controls. Edit Stars, AR, OD, CS or HP there or combine them with words, for example `glass ar>10 stars>=5`. The same [played difficulty rules](search.md#search-played-difficulty-in-toolbox) apply when comparing recordings and choosing one in Skin Studio. Auto maps drop out of mixed results while a played comparison or mod selection is active. Clear these filters to restore the previous Auto choice. A replay with no verified star rating remains searchable by name.
 
 Choose **Auto only** to apply the same comparisons to native base values without mods. Clear any player, recording source or mod selection first. With `ar>10`, a recording played at increased speed can match even when the original map does not. **Recordings** opens an independent search on that revision. **Back to beatmaps** restores the base query and page. **Four-mode demo** checks each native difficulty against the base comparisons before grouping songs. Narrow numeric demo searches to 100 matching difficulties or fewer so discovery needs only one catalog scan. If values are missing, choose [Index base difficulty](beatmap-explorer.md#search-base-difficulty) in Beatmap Explorer and repeat the search.

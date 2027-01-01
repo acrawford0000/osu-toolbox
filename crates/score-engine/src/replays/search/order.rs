@@ -112,7 +112,7 @@ impl Candidate {
                 } else {
                     &score.mods_display
                 };
-                if !mods.matches(display) {
+                if !mods.matches(display, score.mode) {
                     return Ok(None);
                 }
             }

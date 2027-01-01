@@ -725,6 +725,7 @@
       filters.client ||
       filters.mode ||
       filters.mod ||
+      filters.anyFun ||
       recordingFields.some(([key]) => numericInput.read(filters.query, key))
     )}
   >
@@ -755,9 +756,10 @@
       </Layout>
 
       <PlayedFilters
-        mods={modOptions()}
+        mods={modOptions([], filters.anyFun ? () => change({ anyFun: false }) : undefined)}
         bind:selection={
-          () => modSelection(filters.mod, filters.modMatch), (value) => change(modPatch(value))
+          () => modSelection(filters.mod, filters.modMatch, filters.anyFun),
+          (value) => change(modPatch(value))
         }
         fields={recordingFields}
         model={numericInput}

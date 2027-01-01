@@ -63,9 +63,7 @@
   const broaden = $derived(compare && !quick && root.scope === 'set');
   const exact = $derived(compare && !across && !broaden);
   const comparingStats = $derived(filters.parsed.comparisons.length > 0);
-  const recordingScope = $derived(
-    !!(filters.player || filters.origin || filters.mods.values.length),
-  );
+  const recordingScope = $derived(!!(filters.player || filters.origin || filters.hasMods));
   const playedOnly = $derived(comparingStats && filters.auto !== 'only');
   const recordingsOnly = $derived(recordingScope || playedOnly);
   const auto = $derived(
@@ -473,7 +471,7 @@
         bind:open={filters.more}
         active={!!(
           comparingStats ||
-          filters.mods.values.length ||
+          filters.hasMods ||
           filters.collection ||
           filters.origin ||
           (compare && !across && !detail)
@@ -497,7 +495,7 @@
               {@render toggle()}
               {#if auto === 'only' && comparingStats}
                 <Text size="tiny" tone="muted">Base difficulty · Native mode, no mods</Text>
-              {:else if filters.mods.values.length && !detail}
+              {:else if filters.hasMods && !detail}
                 <Text size="tiny" tone="muted">Mod filters limit results to recordings.</Text>
               {:else if playedOnly && !detail && !recordingScope}
                 <Text size="tiny" tone="muted">
@@ -588,7 +586,15 @@
             />
           {:else}
             <PlayedFilters
-              mods={modOptions()}
+              mods={modOptions(
+                [],
+                filters.mods.anyFun
+                  ? () => {
+                      filters.mods = { ...filters.mods, anyFun: false };
+                      filters.first();
+                    }
+                  : undefined,
+              )}
               bind:selection={
                 () => filters.mods,
                 (value) => {

@@ -34,6 +34,7 @@ export const defaults = {
   query: '',
   mod: '',
   modMatch: 'contains' as 'contains' | 'exact',
+  anyFun: false,
   installation: '',
   origin: '',
   order: '',
@@ -97,12 +98,20 @@ export function results(
 }
 
 // Match all location constraints and any filename terms on the same occurrence.
-export function matchingCopy({ query, installation, origin, client, mod, modMatch }: Filters) {
+export function matchingCopy({
+  query,
+  installation,
+  origin,
+  client,
+  mod,
+  modMatch,
+  anyFun,
+}: Filters) {
   const { query: words, comparisons } = parsePlayedSearch(query);
   const match = matchWords(words);
-  const mods = modSelection(mod, modMatch);
+  const mods = modSelection(mod, modMatch, anyFun);
   return ({ attempt: a, copies }: Recording) => {
-    if (!matchesRecordingMods(a.modsDisplay, mods) || !matchesPlayed(a, comparisons))
+    if (!matchesRecordingMods(a.modsDisplay, mods, a.mode) || !matchesPlayed(a, comparisons))
       return undefined;
     const metadata = words
       ? [
