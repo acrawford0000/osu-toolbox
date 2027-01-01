@@ -14,7 +14,7 @@ Open work only. Start with the [app index](docs/README.md) and the current app b
 
 See the [search behavior plan](docs/search.md) for supported scopes, owners and acceptance examples.
 
-- [ ] Extend the [played comparison syntax](docs/search.md#search-played-difficulty-in-toolbox) to Beatmap Explorer, Auto maps and other eligible map pickers using clearly labeled base difficulty. Keep the list, map, counts and paging in sync.
+- [ ] Extend [base difficulty comparisons](docs/beatmap-explorer.md#search-base-difficulty) to Auto maps and other eligible map pickers. Keep the list, map, counts and paging in sync and distinguish played values from base values.
 - [ ] Evaluate a [Fun mods shortcut](docs/search.md#mod-filters) for lazer alongside the individual boxes under **More mods**. Decide how subsets behave in strict mode.
 - [ ] Check return navigation, reset and focus across routes with shared fixtures, including detached skin pickers when the primary replay changes. See [search behavior](docs/search.md).
 

@@ -85,6 +85,80 @@ fn stale(profile: &Profile, token: &str, hash: &str) {
 }
 
 #[test]
+fn base_comparisons_use_completed_batches_and_exclude_unknowns_without_scores() -> Test {
+    const UNKNOWN: u32 = 1 << 30;
+    let tmp = tempdir()?;
+    let stable = tmp.path().join("stable");
+    let set = stable.join("Songs/Set");
+    for i in 0..18 {
+        let path = set.join(format!("{i}.osu"));
+        difficulty(&path, &format!("Glow {i:02}"), "Normal", 0)?;
+        let map = fs::read_to_string(&path)?.replace(
+            "[Events]",
+            "[Difficulty]\nApproachRate:9.1\nOverallDifficulty:8\nCircleSize:4\nHPDrainRate:6\n[Events]",
+        );
+        fs::write(path, map)?;
+    }
+    let p = Profile::open(tmp.path())?;
+    p.add(Installation::Stable(&stable, None))?;
+    p.refresh_beatmaps()?;
+    let (token, points) = atlas(&p)?;
+    assert_eq!(points.len(), 18);
+    let masks = |query: &AtlasFilter| -> Test<Vec<u32>> {
+        Ok(p.beatmap_matches(&token, query)?
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|bytes| u32::from_le_bytes(*bytes))
+            .collect())
+    };
+    let mut query: AtlasFilter = serde_json::from_value(serde_json::json!({
+        "search":"glow",
+        "comparisons":[
+            {"field":"stars","operator":"!=","value":0},
+            {"field":"ar","operator":"=","value":9.1},
+            {"field":"od","operator":">=","value":8},
+            {"field":"cs","operator":"<=","value":4},
+            {"field":"hp","operator":"<","value":7}
+        ]
+    }))?;
+    assert_eq!(masks(&query)?, vec![UNKNOWN | 1; 18]);
+    assert!(p.index_beatmap_details(|done, _| done == 16)?);
+    let partial = masks(&query)?;
+    assert_eq!(
+        partial
+            .iter()
+            .filter(|&&mask| mask == (ELIGIBLE | 1))
+            .count(),
+        16
+    );
+    // An already indexed revision remains searchable offline. A never-indexed
+    // one cannot pass even the != condition when its bytes are unavailable.
+    for value in [ELIGIBLE, UNKNOWN] {
+        let index = partial
+            .iter()
+            .position(|&mask| mask == (value | 1))
+            .ok_or("mask")?;
+        fs::remove_file(set.join(format!("{index}.osu")))?;
+    }
+    assert!(!p.index_beatmap_details(|_, _| false)?);
+    assert_eq!(
+        masks(&query)?
+            .iter()
+            .filter(|&&mask| mask == (ELIGIBLE | 1))
+            .count(),
+        17
+    );
+    query.search.clear();
+    query.comparisons = serde_json::from_str(r#"[{"field":"ar","operator":">","value":9.1}]"#)?;
+    assert!(masks(&query)?.iter().all(|mask| mask & ELIGIBLE == 0));
+    query.search = "glow ".repeat(31);
+    assert!(p.beatmap_matches(&token, &query).is_err());
+    assert_eq!(p.play_count()?, 0);
+    Ok(())
+}
+
+#[test]
 fn point_order_and_word_masks_match_catalog_rows_and_exact_membership() -> Test {
     let tmp = tempdir()?;
     let a = tmp.path().join("first");
@@ -156,6 +230,7 @@ fn point_order_and_word_masks_match_catalog_rows_and_exact_membership() -> Test 
             installation: installation.into(),
             collection: collection.into(),
             search: "  ÉTÉ  gloW Ink Hard SUMMER rain ".into(),
+            ..AtlasFilter::default()
         };
         let masks = p.beatmap_matches(&token, &filter)?;
         let (words, trailing) = masks.as_chunks::<4>();

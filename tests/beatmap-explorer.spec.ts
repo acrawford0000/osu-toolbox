@@ -42,6 +42,8 @@ async function open(page: Page, count = 64000) {
         };
       }
       let refreshed = false;
+      let indexed = 0;
+      let cancelIndex: (() => void) | undefined;
       function snapshot() {
         if (!count && !refreshed) return new ArrayBuffer(0);
         const n = count || 5;
@@ -96,7 +98,13 @@ async function open(page: Page, count = 64000) {
               revision: string;
               ids: string[];
               installation: string;
-              query: { search: string; installation: string; collection: string };
+              difficulty?: boolean;
+              query: {
+                search: string;
+                installation: string;
+                collection: string;
+                comparisons?: { field: string; operator: string; value: number }[];
+              };
             },
           ) {
             calls.push(command);
@@ -137,7 +145,18 @@ async function open(page: Page, count = 64000) {
                 refreshed = true;
                 return { warnings: 0 };
               case 'beatmap_analyze':
+                if (args.difficulty) {
+                  if (!indexed) {
+                    await new Promise<void>((resolve) => (cancelIndex = resolve));
+                    indexed = 16;
+                    return true;
+                  }
+                  indexed = count - 1;
+                }
                 return false;
+              case 'beatmap_cancel':
+                cancelIndex?.();
+                return;
               case 'beatmap_details': {
                 const i = index(args.revision);
                 if (i === 1) return null;
@@ -185,9 +204,22 @@ async function open(page: Page, count = 64000) {
                   const text = [row.title, row.artist, row.mapper, row.difficulty]
                     .join(' ')
                     .toLowerCase();
+                  let eligibility = 0x80000000;
+                  if (scope.comparisons?.length) {
+                    if (i >= indexed) eligibility = 0x40000000;
+                    else if (
+                      !scope.comparisons.every(({ field, operator, value }) => {
+                        const actual = field === 'stars' ? 5 + (i % 3) : field === 'ar' ? 9 : 0;
+                        if (operator === '>') return actual > value;
+                        if (operator === '<=') return actual <= value;
+                        return actual === value;
+                      })
+                    )
+                      eligibility = 0;
+                  }
                   result.setUint32(
                     i * 4,
-                    terms.reduce((m, t, k) => (text.includes(t) ? m | (1 << k) : m), 0x80000000),
+                    terms.reduce((m, t, k) => (text.includes(t) ? m | (1 << k) : m), eligibility),
                     true,
                   );
                 }
@@ -209,6 +241,70 @@ async function open(page: Page, count = 64000) {
   await page.goto('http://127.0.0.1:4420/');
   await page.getByRole('link', { name: 'Open Beatmap Explorer' }).click();
 }
+test('base difficulty uses the same indexed revisions on the map and every list page', async ({
+  page,
+}) => {
+  await open(page, 75);
+  const search = page.getByRole('searchbox', { name: 'Search beatmaps' });
+  const filters = button(page, 'Filters');
+  const index = button(page, 'Index base difficulty');
+  const count = (n: number) =>
+    page.getByText(n + ' of 75 installed difficulty revisions', { exact: true });
+  await filters.click();
+  const ar = page.getByLabel('Approach rate (AR)', { exact: true });
+  await ar.fill('9');
+  await expect(search).toHaveValue('ar=9');
+  await ar.press('Escape');
+  await expect(filters).toBeFocused();
+  await search.fill('sr>5 stars<=6 ar=9');
+  await expect(page.getByText('No matches among indexed maps')).toBeVisible();
+  const coverage = page.getByRole('status').filter({ hasText: 'Index all installed maps' });
+  await expect(coverage).toContainText('75 revisions skipped');
+  expect(await page.evaluate(() => Reflect.get(window, 'atlasCalls'))).not.toContain(
+    'beatmap_analyze',
+  );
+  await index.press('Enter');
+  const cancel = button(page, 'Cancel indexing');
+  await expect(cancel).toBeFocused();
+  await cancel.press('Enter');
+  await expect(page.getByText(/Indexing stopped/)).toBeVisible();
+  await expect(index).toBeFocused();
+  await expect(count(5)).toBeVisible();
+  await expect(coverage).toContainText('59 revisions skipped');
+  await index.click();
+  await expect(count(25)).toBeVisible();
+  await expect(index).toBeFocused();
+  await expect(page.locator('canvas[aria-label="Beatmap atlas"]')).toBeVisible();
+  await button(page, 'List').click();
+  const rows = page.getByRole('table', { name: 'Installed difficulties' }).getByRole('row');
+  await expect(rows).toHaveCount(21);
+  await button(page, 'Next page').click();
+  await expect(rows).toHaveCount(6);
+  await expect(rows.last()).toContainText('Morning Light 73');
+  const last = rows.last().getByRole('button');
+  await last.focus();
+  const lookupCount = () =>
+    page.evaluate(
+      () => Reflect.get(window, 'atlasCalls').filter((c: string) => c === 'beatmap_matches').length,
+    );
+  const previous = await lookupCount();
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await expect.poll(lookupCount).toBeGreaterThan(previous);
+  await expect(last).toBeFocused();
+  await page.getByRole('link', { name: 'Back to Toolbox' }).click();
+  await page.getByRole('link', { name: 'Open Beatmap Explorer' }).click();
+  await expect(rows.last()).toContainText('Morning Light 73');
+  await expect(search).toHaveValue('sr>5 stars<=6 ar=9');
+  await search.fill('afterglow jumps sr>5');
+  await expect(count(1)).toBeVisible();
+  await expect(rows.last()).toContainText('Easy');
+  await filters.click();
+  await button(page, 'Reset filters').click();
+  await expect(search).toBeFocused();
+  await expect(search).toHaveValue('');
+  await expect(rows).toHaveCount(21);
+});
+
 test('the beatmap canvas keeps its size throughout a delayed selection', async ({ page }) => {
   await open(page, 120);
   const atlas = page.locator('canvas[aria-label="Beatmap atlas"]');

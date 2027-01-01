@@ -128,18 +128,22 @@ pub async fn beatmap_details(window: Window, revision: String) -> Reply<Option<B
     .await
 }
 
-/// Explicit, cancellable classification of installed difficulties.
+/// Explicit, cancellable indexing of native difficulty or gameplay tags.
 /// # Errors
 /// Rejects an unavailable catalog or conflicting writer.
 #[tauri::command]
-pub async fn beatmap_analyze(window: Window, events: Channel<(usize, usize)>) -> Reply<bool> {
+pub async fn beatmap_analyze(
+    window: Window,
+    events: Channel<(usize, usize)>,
+    difficulty: Option<bool>,
+) -> Reply<bool> {
     let generation = window
         .state::<Managed>()
         .atlas_cancel
         .load(Ordering::Relaxed);
     media_library(window, move |p, state, _| {
         let mut last = None::<Instant>;
-        p.analyze_beatmaps(|done, total| {
+        let progress = |done, total| {
             if generation != state.atlas_cancel.load(Ordering::Relaxed) {
                 return true;
             }
@@ -148,7 +152,12 @@ pub async fn beatmap_analyze(window: Window, events: Channel<(usize, usize)>) ->
                 return events.send((done, total)).is_err();
             }
             false
-        })
+        };
+        if difficulty == Some(true) {
+            p.index_beatmap_details(progress)
+        } else {
+            p.analyze_beatmaps(progress)
+        }
         .map_err(safe_error(JOB))
     })
     .await

@@ -6,6 +6,7 @@
     CollectionPicker,
     copyPin,
     Checkbox,
+    ComparisonFields,
     ComparisonPanel,
     Dialog,
     SearchField,
@@ -13,13 +14,14 @@
     Icon,
     LabelValue,
     Layout,
+    Note,
     Pager,
     PointAtlas,
     Select,
     StateView,
     Table,
   } from '@osu-toolbox/ui';
-  import { tagLabel } from '@osu-toolbox/score-queries';
+  import { numericInput, recordingFields, tagLabel } from '@osu-toolbox/score-queries';
   import type { Catalog } from './catalog.svelte';
   import { modes } from './snapshot';
   import Selection from './Selection.svelte';
@@ -75,7 +77,10 @@
 </script>
 
 {#snippet controls()}
-  <FilterPanel bind:open={filters} active={!!(map.filters.collection || map.filters.tag)}>
+  <FilterPanel
+    bind:open={filters}
+    active={!!(map.filters.collection || map.filters.tag || map.numeric)}
+  >
     {#snippet toolbar(toggle)}
       <Layout kind="atlas-controls">
         <SearchField
@@ -115,6 +120,14 @@
           bind:value={() => map.filters.tag, (tag) => map.patch({ tag })}
         />
       </Layout>
+      <LabelValue size="small" tone="muted">
+        Base difficulty · Native mode, no mods. Try stars&gt;5 ar&gt;=9.
+      </LabelValue>
+      <ComparisonFields
+        fields={recordingFields}
+        model={numericInput}
+        bind:query={() => map.filters.search, (search) => map.patch({ search }, true)}
+      />
       <Layout kind="between">
         <LabelValue size="small" tone="muted">
           {count.toLocaleString()} matching revisions
@@ -134,6 +147,32 @@
       </Layout>
     {/snippet}
   </FilterPanel>
+  {#if filters || map.numeric || map.indexing}
+    <Layout kind="between">
+      <Note live>
+        {#if map.indexing}
+          Indexing all installed maps.
+        {:else}
+          Index all installed maps to search by base difficulty.
+        {/if}
+        {#if map.numeric}
+          {map.unknown.toLocaleString()}
+          {map.unknown === 1 ? 'revision' : 'revisions'} skipped for missing values.
+        {/if}
+      </Note>
+      <Button
+        variant="secondary"
+        size="sm"
+        aria-disabled={map.indexing ? map.stopping : !!map.busy}
+        onclick={() => {
+          if (!map.busy) void map.update('difficulty');
+          else if (map.indexing && !map.stopping) void map.cancel();
+        }}
+      >
+        {map.indexing ? (map.stopping ? 'Stopping…' : 'Cancel indexing') : 'Index base difficulty'}
+      </Button>
+    </Layout>
+  {/if}
   {#if map.filters.collection || map.filters.tag}
     <Layout kind="row">
       {#if map.filters.collection}<Button
@@ -214,7 +253,8 @@
 {/snippet}
 {#snippet empty()}
   <StateView
-    title={map.invalidSearch || 'No matching beatmaps'}
+    title={map.invalidSearch ||
+      (map.numeric && map.unknown ? 'No matches among indexed maps' : 'No matching beatmaps')}
     description="Try another search or clear the filters."
   >
     {#snippet action()}{#if !filters}<Button

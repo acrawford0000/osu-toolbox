@@ -165,10 +165,10 @@ export const explorer: Explorer | undefined = library
       cover: (id) => bytes('beatmap_cover', { id }),
       refresh: () => invoke('beatmap_refresh'),
       progress: () => invoke('beatmap_progress'),
-      analyze: (progress) => {
+      analyze: (progress, difficulty = false) => {
         const events = new Channel<[number, number]>();
         events.onmessage = ([done, total]) => progress(done, total);
-        return invoke('beatmap_analyze', { events });
+        return invoke('beatmap_analyze', { events, difficulty });
       },
       cancel: () => invoke('beatmap_cancel'),
     }

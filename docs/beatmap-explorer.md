@@ -32,6 +32,14 @@ The marker moves immediately on selection. Keep the last complete card mounted u
 
 A mixed-drive refresh publishes only available locations. Reconnect missing folders and refresh again to restore those maps. Cancel before publication to keep the previous index. When a second host changes installations or publishes maps, collections or tags, returning focus revalidates the snapshot. Native queries check the current grants and reject expired tokens independently.
 
+### Search base difficulty
+
+Open **Filters** and choose **Index base difficulty**. This optional job checks all installed revisions, including unplayed maps and maps outside your filters. **Cancel indexing** preserves completed batches. Run it again to reuse them. **Analyze local maps** remains a separate job for gameplay tags.
+
+Try `streams stars>5 stars<=6 ar>=9`. The map and list use the same results. Stars, AR, OD, CS and HP use the native ruleset with no mods. A single value in the field means equality. Type both bounds in the search box for a range. Editing that field replaces its comparisons. **Done** or Escape keeps the filters. **Reset filters** clears them.
+
+Only indexed values can match. The skipped count covers maps that meet the other text, tag, mode, collection and installation filters but lack a required value. It can include unavailable or unsupported files. Unknown values also fail `!=`. Clear the comparisons to see those maps again. Search can use cached values offline. Opening a difficulty still requires a verified local copy.
+
 ## Shared implementation
 
 - **UI** — The module reuses the branded `AppShell`, global settings, media controls, `AtlasWorkspace`, `PointAtlas`, `MediaRow`, `Modal`, `ComparisonPanel`, `Table` and `Pager`. Beatmap Explorer and Score map share [point placement and contour tracing](../packages/score-queries/src/atlas.ts), [spatial index](../packages/ui/src/components/atlas/view.ts) and [canvas painter](../packages/ui/src/components/atlas/paint.ts).

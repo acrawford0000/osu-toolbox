@@ -1,6 +1,7 @@
 import { copyPin } from '@osu-toolbox/ui';
 import type { AtlasData, AtlasCamera, CollectionInfo } from '@osu-toolbox/ui';
 import { playback } from '@osu-toolbox/ui';
+import { parsePlayedSearch } from '@osu-toolbox/score-queries';
 import type { Explorer, MapInfo, Source, SetPage } from './desktop';
 import { Snapshot, defaults, modes, type Filters } from './snapshot';
 
@@ -32,6 +33,8 @@ export class Catalog {
   anchor = '';
   camera = $state.raw<AtlasCamera>();
   filters = $state(defaults());
+  numeric = $derived(parsePlayedSearch(this.filters.search).comparisons.length > 0);
+  unknown = $state(0);
   estimated = $state(true);
   page = $state(0);
   size = $state(20);
@@ -41,6 +44,7 @@ export class Catalog {
   error = $state('');
   note = $state('');
   busy = $state('');
+  indexing = $derived(this.busy === 'Indexing base difficulty');
   progress = $state('');
   stopping = $state(false);
   audioError = $state('');
@@ -85,6 +89,8 @@ export class Catalog {
       if (!s || this.error) return await this.load();
       // An empty page checks grants and the pinned publication without decoding any rows.
       await this.api.rows(s.token, []);
+      // A peer can index more base values without changing atlas positions.
+      if (this.run === run && this.numeric && !this.busy) await this.apply();
     } catch {
       if (this.run === run && !this.busy) await this.load();
     } finally {
@@ -163,6 +169,7 @@ export class Catalog {
   patch(next: Partial<Filters>, delay = false) {
     Object.assign(this.filters, next);
     this.page = 0;
+    this.unknown = 0;
     this.rows = [];
     this.query++;
     this.lookup++;
@@ -194,20 +201,25 @@ export class Catalog {
     }
     this.error = '';
     try {
+      const { query, comparisons } = parsePlayedSearch(search);
+      const words = query.split(/\s+/).join(' ');
       const masks =
         search.trim() || installation || collection
           ? await this.api.matches(s.token, {
-              search: search.trim().split(/\s+/).join(' '),
+              search: words,
+              comparisons,
               installation,
               collection,
             })
           : undefined;
       if (q !== this.query) return;
-      const matches = s.filter(
-        this.filters,
+      const { matches, unknown } = s.filter(
+        { ...this.filters, search: words },
         this.estimated,
         masks ? new DataView(masks) : undefined,
+        comparisons.length > 0,
       );
+      this.unknown = unknown;
       this.matches = matches;
       this.page = Math.min(this.page, Math.max(0, Math.ceil(matches.length / this.size) - 1));
       this.loading = false;
@@ -220,7 +232,15 @@ export class Catalog {
         this.rows = [];
         return;
       }
-      if (this.list) void this.read(this.page);
+      // A peer may have added ratings without changing this visible page.
+      // Leave its keyed buttons mounted so window focus stays on the same row.
+      if (
+        this.list &&
+        (!this.rows.length ||
+          this.rows.length !== Math.min(this.size, matches.length - this.page * this.size) ||
+          this.rows.some((row, i) => row.revision !== s.id(matches[this.page * this.size + i]!)))
+      )
+        void this.read(this.page);
       const target = matches.includes(selected) ? selected : matches[0]!;
       if (layoutChanged && this.camera && this.camera.zoom > 1 && this.data)
         this.camera = { zoom: this.camera.zoom, x: this.data.x[target]!, y: this.data.y[target]! };
@@ -364,9 +384,10 @@ export class Catalog {
       this.stopping = false;
     }
   }
-  async update(analyze = false) {
+  async update(analyze: boolean | 'difficulty' = false) {
     if (this.busy) return;
-    this.busy = analyze ? 'Analyzing' : 'Refreshing';
+    const difficulty = analyze === 'difficulty';
+    this.busy = difficulty ? 'Indexing base difficulty' : analyze ? 'Analyzing' : 'Refreshing';
     this.stopping = false;
     this.note = '';
     this.progress = '';
@@ -380,10 +401,14 @@ export class Catalog {
     };
     try {
       if (analyze) {
-        const cancelled = await this.api.analyze(progress);
-        this.note = cancelled
-          ? 'Analysis stopped. Completed batches are saved.'
-          : 'Local analysis complete.';
+        const cancelled = await this.api.analyze(progress, difficulty);
+        this.note = difficulty
+          ? cancelled
+            ? 'Indexing stopped. Run it again to reuse completed batches.'
+            : 'Base difficulty indexing finished. Missing or unsupported files can still have unknown values.'
+          : cancelled
+            ? 'Analysis stopped. Completed batches are saved.'
+            : 'Local analysis complete.';
       } else {
         timer = setInterval(
           () =>
@@ -402,13 +427,16 @@ export class Catalog {
             ' warnings. Check unavailable folders and missing files.'
           : 'Library refreshed.';
       }
-      if (this.active) await this.load();
+      if (this.active && !difficulty) await this.load();
     } catch (e) {
       this.note = this.stopping
         ? 'Update stopped. Your last published library is still available.'
         : message(e);
     } finally {
       clearInterval(timer);
+      // Indexing commits individual batches, even on cancellation or failure.
+      // Reapply the filters in place without remounting the toolbar or atlas.
+      if (difficulty && this.active && this.numeric && !this.loading) await this.apply();
       this.busy = '';
       this.stopping = false;
       this.progress = '';

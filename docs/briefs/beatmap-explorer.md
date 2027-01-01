@@ -2,7 +2,7 @@
 
 **Stage** Integration handoff · **Owner** Shared collections
 
-**[Tauri search](../search.md)** Keep collection and gameplay tag in the inline FilterPanel. The rail opens the same collection picker. Check the list and atlas together. Map-only comparisons need base difficulty data.
+**[Tauri search](../search.md)** The inline FilterPanel adds [base comparisons](../beatmap-explorer.md#search-base-difficulty) beside collection and tag filters. Explicit indexing reuses the existing detail cache. Synthetic fixtures cover an interrupted job, missing data, strict bounds, list paging, keyboard focus and Home return. The Slint adapter keeps its previous text-only scope. A real large-library timing comparison remains open.
 
 ## Shared Toolbox copies
 

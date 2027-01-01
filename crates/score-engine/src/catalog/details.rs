@@ -1,5 +1,5 @@
 //! Base attributes and no-mod SS estimates for an inspected local revision.
-use crate::{Error, Profile, ratings::CALCULATOR};
+use crate::{Error, Profile, collections::sql, maps, ratings::CALCULATOR, sources};
 use lazer_pp::{Beatmap, Difficulty, any::DifficultyAttributes, model::hit_object::HitObjectKind};
 use rusqlite::{Connection, params};
 use serde::Serialize;
@@ -38,6 +38,108 @@ pub struct BeatmapDetails {
 }
 
 impl Profile {
+    /// Index native, unmodified difficulty for all published revisions in resumable batches.
+    ///
+    /// Run on a blocking worker. Return true from the callback to stop after
+    /// the current batch. Unavailable or unsupported maps remain unindexed.
+    ///
+    /// # Errors
+    /// Rejects unpublished catalogs, changed grants, conflicting writers,
+    /// excessive work and storage errors.
+    ///
+    /// # Examples
+    /// ```
+    /// # fn example(profile: &score_engine::Profile) -> Result<(), score_engine::Error> {
+    /// let stopped = profile.index_beatmap_details(|done, total| done >= 16 && done < total)?;
+    /// # Ok(()) }
+    /// ```
+    pub fn index_beatmap_details(
+        &self,
+        mut stop: impl FnMut(usize, usize) -> bool,
+    ) -> Result<bool, Error> {
+        self.check_folders()?;
+        let _job = self.writer()?;
+        let _publisher = self.catalog_writer()?;
+        let files = self.read_published(false)?;
+        if sources::checked_value(&files, "catalog_commit")?.is_none() {
+            return Err(Error::Operation(
+                "Refresh the beatmap library first.".into(),
+            ));
+        }
+        let total = files
+            .query_row("SELECT count(*) FROM catalog_revisions", [], |r| {
+                r.get::<_, u32>(0)
+            })
+            .map_err(sql)? as usize;
+        if total > maps::MAX_MAPS {
+            return Err(Error::Unmanaged);
+        }
+        if stop(0, total) {
+            return Ok(true);
+        }
+        let roots = maps::media_roots(&files)?;
+        // Release the read snapshot before publishing batches. The writer
+        // leases pin this inventory while WAL checkpoints remain possible.
+        files.execute_batch("COMMIT").map_err(sql)?;
+        let mut db = self.catalog_connection()?;
+        let mut indexed = db.table_exists(None, "catalog_details").map_err(sql)?;
+        let mut remaining = 32_u64 << 30;
+        let mut after = String::new();
+        let mut done = 0;
+        let mut page = files
+            .prepare("SELECT hash FROM catalog_revisions WHERE hash>?1 ORDER BY hash LIMIT 16")
+            .map_err(sql)?;
+        while done < total {
+            self.check_folders()?;
+            let mut additions = Vec::with_capacity(16);
+            let mut rows = page.query([&after]).map_err(sql)?;
+            let before = done;
+            let start_budget = remaining;
+            while let Some(row) = rows.next().map_err(sql)? {
+                // Count rejected copies too. Recheck cancellation and grants
+                // before starting another revision after 16 MiB of reads.
+                if start_budget - remaining >= 16 << 20 {
+                    break;
+                }
+                let hash = row
+                    .get_ref(0)
+                    .map_err(sql)?
+                    .as_str()
+                    .map_err(|_| Error::Unmanaged)?;
+                osu_source::revision_md5(hash).ok_or(Error::Unmanaged)?;
+                after.clear();
+                after.push_str(hash);
+                done += 1;
+                if indexed && cached(&db, hash, None).is_some() {
+                    continue;
+                }
+                let Some(bytes) = super::read_md5(&files, &roots, hash, Some(&mut remaining))?
+                else {
+                    continue;
+                };
+                // Apply the bounded chart preflight before mass calculation.
+                if osu_patterns::mode(&bytes).is_some()
+                    && let Some(item) = inspect(&bytes)
+                {
+                    additions.push((hash.to_owned(), Sha256::digest(&bytes).into(), item));
+                }
+            }
+            drop(rows);
+            if done == before || done > total {
+                return Err(Error::Unmanaged);
+            }
+            self.check_folders()?;
+            if !additions.is_empty() {
+                save(&mut db, &additions).map_err(sql)?;
+                indexed = true;
+            }
+            if stop(done, total) {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
     /// Read verified map bytes and calculate its details on demand.
     ///
     /// Call from a background worker. A missing or unreadable revision returns
@@ -143,7 +245,7 @@ impl Profile {
     }
 }
 
-const POLICY: &str = "native-nomod-details-v3";
+pub(super) const POLICY: &str = "native-nomod-details-v3";
 
 fn cached(
     db: &Connection,
@@ -164,7 +266,11 @@ fn cached(
     if key.is_some_and(|k| k != &digest) {
         return None;
     }
-    let item: BeatmapDetails = serde_json::from_str(&data).ok()?;
+    decode(&data).map(|item| (digest, item))
+}
+
+pub(super) fn decode(data: &str) -> Option<BeatmapDetails> {
+    let item: BeatmapDetails = serde_json::from_str(data).ok()?;
     (item.mode <= 3
         && [item.ar, item.od, item.hp, item.cs]
             .iter()
@@ -178,7 +284,7 @@ fn cached(
             (None, None) => true,
             _ => false,
         })
-    .then_some((digest, item))
+    .then_some(item)
 }
 
 fn live(
