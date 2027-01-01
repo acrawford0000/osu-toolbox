@@ -2,7 +2,7 @@
 
 **Stage** Integration handoff · **Owner** lyric-storyboard · 2026-12-26
 
-**Next action** Integrator to merge shared registrations, run workspace verification and exercise platform Save As dialogs before packaging.
+**Next action** Exercise the native Save As dialogs for JSON, SRT and ZIP on each supported platform. Check cancellation, overwrite refusal, protected destinations and retry. The Slint editor still lacks corrected SRT export.
 
 ## User goal and scope
 
@@ -15,6 +15,8 @@ Edit supplied or original LRC/SRT offline, inspect silent playback, adjust style
 - **Research** [Storyboard commands](https://osu.ppy.sh/wiki/en/Storyboard/Scripting/Commands) informed bounded fades. [Aegisub](https://aegisub.org/docs/latest/shift_times/) informed reversible timing shifts. [LRCGET #270](https://github.com/tranxuanthang/lrcget/issues/270) motivated checking adjacent blank timestamps. [Storybrew](https://github.com/Damnae/storybrew/blob/master/editor/Storyboarding/Project.cs#L66-L87) and the local verifier informed rename guidance.
 
 ## Current work and acceptance
+
+- **Toolbox SRT** Export all adjusted cues with an optional inclusive timing shift for the exported copy only. Reuse the existing protected Save As command. Browser and mock-IPC cases cover range overlap, size expansion, multibyte text, draft preservation, focus, retry and reopening without double offset. Synthetic Rust tests cover input validation, exact output bytes and destination protection.
 
 - Both frontend builds and both host Cargo checks passed. Native writer tests exercise path protection, no overwrite, image validation and ZIP contents. Both-host browser tests simulate cancellation, errors and retries for native saves. Independent review exercised both built hosts and checked ZIP CRCs, paths, PNGs and timings. Visual comparison found no material drift from A. Reviewed nine fictional home previews.
 - [Tests](../../tests/lyric-storyboard.spec.ts) cover offline import, keyboard seeking, preview, download, recovery and reopening. Review fixes cover the first visible frame, oversized pastes, keyboard focus during export, interrupted reads and wrapping long cues.

@@ -77,7 +77,7 @@ See the [search behavior plan](docs/search.md) for supported scopes, owners and 
 
 ### [Lyrics to Storyboard Generator](docs/lyric-storyboard.md)
 
-- [ ] Exercise native storyboard Save As dialogs in packaged WebViews before release. Consider shifting selected cues and exporting corrected SRT.
+- [ ] Exercise native storyboard Save As dialogs for JSON, ZIP and [corrected SRT](docs/lyric-storyboard.md#save-corrected-subtitles-in-toolbox) in packaged WebViews. Check retry, protected folders and reopening. Bring corrected SRT export and its optional cue range shift to Slint.
 
 ### [Skin Studio](docs/skin-studio.md)
 

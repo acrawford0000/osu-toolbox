@@ -28,6 +28,7 @@
     parse,
     readProject,
     sourceLimit,
+    subtitleCopy,
     type Project,
     type Cue,
   } from './timing';
@@ -42,7 +43,13 @@
     backToToolbox?: string;
     saveStoryboard?: (bytes: Uint8Array) => Promise<boolean>;
   } = $props();
-  let saving = $state<'project' | 'ZIP'>();
+  type SaveKind = 'project' | 'ZIP' | 'SRT';
+  let saving = $state<SaveKind>();
+  let subtitleButton = $state<HTMLButtonElement | null>(null);
+  let exporting = $state(false);
+  let firstCue = $state('1');
+  let lastCue = $state('1');
+  let shift = $state('0');
   let revision = 0;
   let settings = $state(false);
   const key = 'lyric-storyboard.draft.v1';
@@ -76,10 +83,21 @@
     }
   });
   const cues = $derived(data.result?.cues ?? []);
+  const subtitles = $derived.by(() => {
+    if (!exporting) return;
+    try {
+      return { copy: subtitleCopy(cues, Number(firstCue), Number(lastCue), shift) };
+    } catch (error) {
+      return { error: (error as Error).message };
+    }
+  });
   const duration = $derived(data.result?.duration ?? 0);
   const current = $derived(cues.find((c) => time >= c.start && time < c.end));
   const choices = $derived(
     cues.map((c, i) => ({ value: String(i), label: clock(c.start) + ' · ' + c.text.slice(0, 55) })),
+  );
+  const cueOptions = $derived(
+    choices.map(({ label }, i) => ({ value: String(i + 1), label: i + 1 + ' · ' + label })),
   );
   const art = $derived.by(() => {
     if (!current) return {};
@@ -137,6 +155,7 @@
         playing = false;
         cancel();
         confirming = false;
+        exporting = false;
       });
   });
   $effect(() => {
@@ -241,7 +260,7 @@
       if (request === readId) reading = false;
     }
   }
-  async function saveAs(kind: 'project' | 'ZIP', file: Blob) {
+  async function saveAs(kind: SaveKind, file: Blob) {
     if (!saveStoryboard || saving) return;
     const before = revision;
     playing = false;
@@ -254,22 +273,41 @@
         return;
       }
       const ok = await saveStoryboard(bytes);
-      if (before === revision)
+      if (before === revision) {
         status = ok
           ? kind === 'project'
             ? 'Project saved. Reopen the JSON with Open file.'
-            : 'Storyboard ZIP saved.'
+            : kind === 'SRT'
+              ? 'SRT saved.'
+              : 'Storyboard ZIP saved.'
           : 'Save cancelled.';
+        if (ok && kind === 'SRT') exporting = false;
+      }
     } catch (error) {
       if (before === revision)
         status =
           error === 'File already exists. Choose a new name.'
             ? error
             : 'Save failed. Choose a new .' +
-              (kind === 'project' ? 'json' : 'zip') +
+              (kind === 'project' ? 'json' : kind.toLowerCase()) +
               ' filename in a writable folder outside osu! and Toolbox, then try again.';
     } finally {
       saving = undefined;
+    }
+  }
+  function exportSubtitles() {
+    if (!subtitles?.copy || saving || reading || job) return;
+    const { text, packet } = subtitles.copy;
+    if (saveStoryboard) return saveAs('SRT', new Blob([packet]));
+    try {
+      download(
+        new Blob([text], { type: 'application/x-subrip;charset=utf-8' }),
+        'lyric-storyboard.srt',
+      );
+      status = 'SRT download requested. Check Downloads or try again.';
+      exporting = false;
+    } catch {
+      status = 'Cannot download the SRT. Check download permissions and try again.';
     }
   }
   function save() {
@@ -355,6 +393,21 @@
               {saving === 'project' ? 'Saving project…' : 'Save project'}
             </Button>
             <Button
+              variant="outline"
+              bind:ref={subtitleButton}
+              disabled={!data.result || reading || !!job || !!saving}
+              onclick={() => {
+                playing = false;
+                firstCue = '1';
+                lastCue = String(cues.length);
+                shift = '0';
+                status = '';
+                exporting = true;
+              }}
+            >
+              Export SRT…
+            </Button>
+            <Button
               disabled={!data.result || !!art.error || reading}
               aria-disabled={!!saving}
               variant={job ? 'secondary' : 'default'}
@@ -372,7 +425,7 @@
           </Layout>
         {/snippet}
       </PageHeader>
-      {#if status || warning}<Note live>{status} {warning}</Note>{/if}
+      {#if !exporting && (status || warning)}<Note live>{status} {warning}</Note>{/if}
       <Layout kind="duo">
         <Panel compact title="Timed text" icon="TextCursorInput">
           {#snippet action()}
@@ -514,6 +567,56 @@
           </Note>
         </Panel>
       </Layout>
+      <Modal
+        bind:open={
+          () => exporting,
+          (value) => {
+            if (!saving) exporting = value;
+          }
+        }
+        title="Export SRT"
+        description="Save a corrected subtitle copy without changing the draft."
+        returnFocus={() => subtitleButton}
+      >
+        <Layout kind="inset">
+          <Note>
+            Export all cues with the current timing. An extra shift applies only to the selected
+            cues in this SRT. Positive values move them later.
+          </Note>
+          <Layout kind="filter-grid">
+            <Select
+              label="First cue"
+              options={cueOptions}
+              bind:value={firstCue}
+              disabled={!!saving}
+            />
+            <Select
+              label="Last cue"
+              options={cueOptions}
+              bind:value={lastCue}
+              disabled={!!saving}
+            />
+            <Field
+              label="Shift (ms)"
+              bind:value={shift}
+              disabled={!!saving}
+              error={subtitles?.error}
+            />
+          </Layout>
+          {#if subtitles?.copy}
+            <Note live>Selected range {subtitles.copy.before} → {subtitles.copy.after}</Note>
+          {/if}
+          {#if exporting && status}<Note live>{status}</Note>{/if}
+          <Layout kind="row">
+            <Button variant="outline" disabled={!!saving} onclick={() => (exporting = false)}>
+              Cancel
+            </Button>
+            <Button disabled={!subtitles?.copy} aria-disabled={!!saving} onclick={exportSubtitles}>
+              {saving ? 'Saving SRT…' : saveStoryboard ? 'Save SRT' : 'Download SRT'}
+            </Button>
+          </Layout>
+        </Layout>
+      </Modal>
       <Modal
         bind:open={confirming}
         title="Replace current draft?"

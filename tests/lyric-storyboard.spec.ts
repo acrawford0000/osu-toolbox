@@ -1,7 +1,13 @@
 import AxeBuilder from '@axe-core/playwright';
 import { test, expect, type Page } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
-import { parse, defaults, alpha, readProject } from '../modules/lyric-storyboard/src/timing';
+import {
+  parse,
+  defaults,
+  alpha,
+  readProject,
+  subtitleCopy,
+} from '../modules/lyric-storyboard/src/timing';
 
 const lrc = '[offset: 100]\r\n[00:01.10][00:05.10]Lift 2\r\n[00:02.10]\r\n[00:03.10]Hall 東';
 const srt =
@@ -30,6 +36,36 @@ test('line boundaries, offsets, gaps and rejected inputs', () => {
     expect(() => parse({ ...defaults, source })).toThrow();
   expect(() => parse({ ...defaults, source: lrc, offset: '-1001' })).toThrow(/before zero/);
   expect(() => readProject('{"version":2}')).toThrow();
+});
+
+test('subtitle copies preserve gaps and reject ranges that cannot reopen', () => {
+  const { cues } = parse({ ...defaults, source: lrc, offset: '+250' });
+  const copy = subtitleCopy(cues, 2, 3, '-1000');
+  expect(
+    parse({ ...defaults, source: copy.text }).cues.map(({ start, end, text }) => [
+      start,
+      end,
+      text,
+    ]),
+  ).toEqual([
+    [1250, 2250, 'Lift 2'],
+    [2250, 4250, 'Hall 東'],
+    [4250, 7250, 'Lift 2'],
+  ]);
+  expect(cues[1]!.start).toBe(3250);
+  expect(() => subtitleCopy(cues, 2, 2, '1')).toThrow(/overlap cue 3/);
+  expect(() => subtitleCopy(cues, 2, 2, '-1001')).toThrow(/overlap cue 1/);
+  expect(() => subtitleCopy(cues, 3, 2, '0')).toThrow(/first cue/);
+  expect(() => subtitleCopy(cues, 1, 1, '-1251')).toThrow(/before zero/);
+  expect(() => subtitleCopy(cues, 1, 1, '1.5')).toThrow(/whole number/);
+  const arrow = parse({ ...defaults, source: '[00:01]A --> B' }).cues;
+  expect(() => subtitleCopy(arrow, 1, 1, '0')).toThrow(/arrow/);
+  const stamps = Array.from(
+    { length: 500 },
+    (_, i) => '[' + Math.floor(i / 60) + ':' + String(i % 60).padStart(2, '0') + ']',
+  ).join('');
+  const expanded = parse({ ...defaults, source: stamps + '東'.repeat(100) }).cues;
+  expect(() => subtitleCopy(expanded, 1, 500, '0')).toThrow(/128 KiB/);
 });
 
 // Read ZIP local headers independently of the writer. PNGs are already compressed.
@@ -138,6 +174,64 @@ test('handles native Save As cancellation, error and retry without downloads', a
   expect(sizes).toHaveLength(2);
   expect(raw.length).toBe(boundary + 1 + sizes[0] + sizes[1]);
   expect(raw.subarray(boundary + 1, boundary + 9).toString('hex')).toBe('89504e470d0a1a0a');
+  const exportButton = page.getByRole('button', { name: 'Export SRT…' });
+  await exportButton.click();
+  const shift = page.getByLabel('Shift (ms)');
+  await shift.fill('100');
+  const save = page.getByRole('button', { name: 'Save SRT' });
+  await save.press('Enter');
+  await expect(page.getByText('Save cancelled.')).toBeVisible();
+  await expect(save).toBeFocused();
+  await save.click();
+  await expect(page.getByText(/Save failed.*\.srt/)).toBeVisible();
+  await expect(shift).toHaveValue('100');
+  await save.click();
+  await expect.poll(() => typeof complete).toBe('function');
+  await page.getByRole('button', { name: 'Saving SRT…' }).press('Enter');
+  complete!(true);
+  await expect(page.getByText('SRT saved.')).toBeVisible();
+  await expect(exportButton).toBeFocused();
+  expect(downloads).toHaveLength(0);
+  expect(packets).toHaveLength(9);
+  expect(packets[8]!.toString()).toBe(
+    'SRT\n[[1100,2100,"Lift 2"],[3100,5100,"Hall 東"],[5100,8100,"Lift 2"]]',
+  );
+});
+test('corrected SRT exports only the selected timing shift and leaves the editor unchanged', async ({
+  page,
+}) => {
+  await page.goto(url);
+  await page.getByRole('link', { name: 'Open Lyrics to Storyboard Generator' }).click();
+  await page.setViewportSize({ width: 375, height: 700 });
+  const source = page.getByLabel('Paste LRC or SRT');
+  await source.fill(srt);
+  await page.getByLabel('Offset (ms)').fill('100');
+  const button = page.getByRole('button', { name: 'Export SRT…' });
+  await button.click();
+  const dialog = page.getByRole('dialog', { name: 'Export SRT' });
+  await dialog.getByLabel('Last cue').selectOption('1');
+  const shift = dialog.getByLabel('Shift (ms)');
+  await shift.fill('901');
+  await expect(dialog.getByText(/overlap cue 2/)).toBeVisible();
+  await expect(dialog.getByRole('button', { name: 'Download SRT' })).toBeDisabled();
+  await shift.fill('200');
+  await expect(dialog.getByText(/00:00:01,300/)).toBeVisible();
+  expect(await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+  const bytes = await download(page, 'Download SRT');
+  expect(bytes.toString()).toBe(
+    '1\r\n00:00:01,300 --> 00:00:01,400\r\nDoor\r\n二\r\n\r\n2\r\n00:00:02,100 --> 00:00:03,100\r\n../entry,"\r\n\r\n',
+  );
+  await expect(button).toBeFocused();
+  await expect(source).toHaveValue(srt);
+  await expect(page.getByLabel('Offset (ms)')).toHaveValue('100');
+  await button.click();
+  await expect(shift).toHaveValue('0');
+  await page.keyboard.press('Escape');
+  await expect(button).toBeFocused();
+  await open(page, 'copy.srt', bytes);
+  await page.getByRole('button', { name: 'Replace draft' }).click();
+  await expect(page.getByLabel('Offset (ms)')).toHaveValue('0');
+  await expect(source).toHaveValue(bytes.toString().replaceAll('\r', ''));
 });
 test('edits, seeks, restores and exports complete assets', async ({ page }) => {
   await page.addInitScript(() => localStorage.setItem('osu-toolbox.home.v1', '{"layout":"cards"}'));
