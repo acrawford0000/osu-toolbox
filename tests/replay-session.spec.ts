@@ -73,7 +73,7 @@ async function installReplays(
             command: string,
             args: {
               hash?: string;
-              query?: { offset: number };
+              query?: { offset: number; search?: string };
               scoreId?: string;
               filters?: { mode?: number; hash?: string; offset?: number };
               id?: string;
@@ -125,7 +125,10 @@ async function installReplays(
               case 'beatmap_search':
                 if (demo) {
                   const start = args.query?.offset ?? 0;
+                  Reflect.set(window, 'demoMapQuery', args.query);
+                  if (args.query?.search === 'Broad') return { total: 101, items: [] };
                   return {
+                    unknown: 2,
                     items: rows
                       .slice(start, start + 2)
                       .map((row) => ({ ...row, revision: row.hash, installations: ['stable'] })),
@@ -247,9 +250,20 @@ test('toolbox · four-mode local demonstration verifies offsets and fills missin
   await page.goto(viewerUrl);
   await button(page, 'Search replays').click();
   await button(page, 'Four-mode demo').click();
+  await page.getByRole('searchbox', { name: 'Song or artist' }).fill('Broad stars>0');
+  await button(page, 'Find song').click();
+  await expect(page.getByText(/More than 100 difficulties match/)).toBeVisible();
+  await page.getByRole('searchbox', { name: 'Song or artist' }).fill('Echo sr>2');
   await page.evaluate(() => localStorage.setItem('badAudio', '1'));
   await button(page, 'Find song').click();
   await expect(page.getByText(/Could not verify four playable/)).toBeVisible();
+  await expect(page.getByText(/2 skipped for missing base/)).toBeVisible();
+  expect(await page.evaluate(() => Reflect.get(window, 'demoMapQuery'))).toMatchObject({
+    limit: 100,
+    offset: 2,
+    search: 'Echo',
+    comparisons: [{ field: 'stars', operator: '>', value: 2 }],
+  });
   await expect(button(page, 'Open synchronized windows')).toHaveCount(0);
   expect(context.pages()).toHaveLength(1);
   await page.evaluate(() => localStorage.removeItem('badAudio'));

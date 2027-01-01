@@ -1,4 +1,5 @@
 import type { Beatmap, MapChoice, Replay, Search, Viewer } from './model';
+import { parsePlayedSearch } from '@osu-toolbox/score-queries';
 import { alignment } from './alignment';
 import { autoReplay } from './auto';
 import { effectiveReplay, fixedGeometry } from './review';
@@ -21,7 +22,7 @@ export async function discover(
   viewer: Viewer,
   query: string,
   valid: () => boolean,
-  progress: (n: number) => void,
+  progress: (n: number, unknown: number) => void,
 ) {
   const songs = new Map<string, MapChoice[][]>();
   const revisions = new Set<string>();
@@ -29,10 +30,18 @@ export async function discover(
     if (!valid()) throw Error('Search cancelled.');
   };
   let offset = 0;
+  const parsed = parsePlayedSearch(query);
+  // Numeric counts require a full scope scan. Keep automatic discovery
+  // within one native catalog page instead of repeating it for every page.
+  const limit = parsed.comparisons.length ? 100 : undefined;
   for (;;) {
     check();
-    const page = await viewer.maps({ ...filters, query: query.trim(), offset });
+    const page = await viewer.maps({ ...filters, ...parsed, offset, limit });
     check();
+    if (limit && page.total > limit)
+      throw Error(
+        'More than 100 difficulties match. Add a song or artist to narrow the base search.',
+      );
     for (const row of page.items) {
       if (
         row.mode === null ||
@@ -51,7 +60,7 @@ export async function discover(
       songs.set(id, group);
     }
     offset += page.items.length;
-    progress(offset);
+    progress(offset, page.unknown ?? 0);
     if (!page.items.length || offset >= page.total) break;
   }
   const groups = [...songs.values()].filter((g) => g.every((rows) => rows.length));
@@ -59,7 +68,9 @@ export async function discover(
     throw Error(
       offset
         ? 'No song has native difficulties in all four modes. Try another title or clear the search.'
-        : 'No local matches. Check game folders in Global Settings and refresh beatmaps in More filters.',
+        : parsed.comparisons.length
+          ? 'No matching difficulties. Try widening the base comparisons or clearing the search.'
+          : 'No local matches. Check game folders in Global Settings and refresh beatmaps in More filters.',
     );
   const cache = new Map<string, Beatmap | null>();
   async function chart(choice: MapChoice) {

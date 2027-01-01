@@ -1,5 +1,8 @@
 //! Base attributes and no-mod SS estimates for an inspected local revision.
-use crate::{Error, Profile, collections::sql, maps, ratings::CALCULATOR, sources};
+use crate::{
+    Error, PlayedDifficulty, Profile, ReplayComparison, collections::sql,
+    difficulty::snapshot_number, maps, ratings::CALCULATOR, sources,
+};
 use lazer_pp::{Beatmap, Difficulty, any::DifficultyAttributes, model::hit_object::HitObjectKind};
 use rusqlite::{Connection, params};
 use serde::Serialize;
@@ -246,6 +249,30 @@ impl Profile {
 }
 
 pub(super) const POLICY: &str = "native-nomod-details-v3";
+
+// Both ordered search paths use the same bounded, versioned projection.
+pub(super) const SEARCH_COLUMN: &str =
+    "CASE WHEN length(CAST(base.data AS BLOB))<2048 AND length(base.sha)=32 THEN base.data END";
+pub(super) const SEARCH_JOIN: &str =
+    " LEFT JOIN catalog_details base ON base.hash=r.hash AND base.calculator=? AND base.policy=?";
+
+pub(super) fn matches(data: Option<&str>, comparisons: &[ReplayComparison]) -> Option<bool> {
+    let item = decode(data?)?;
+    if item.stars.is_none() && comparisons.iter().any(ReplayComparison::needs_rating) {
+        return None;
+    }
+    let stats = PlayedDifficulty {
+        ar: snapshot_number(item.ar),
+        od: snapshot_number(item.od),
+        cs: snapshot_number(item.cs),
+        hp: snapshot_number(item.hp),
+    };
+    Some(
+        comparisons
+            .iter()
+            .all(|c| c.matches(item.stars, Some(stats))),
+    )
+}
 
 fn cached(
     db: &Connection,

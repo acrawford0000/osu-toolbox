@@ -14,7 +14,7 @@ Open work only. Start with the [app index](docs/README.md) and the current app b
 
 See the [search behavior plan](docs/search.md) for supported scopes, owners and acceptance examples.
 
-- [ ] Extend [base difficulty comparisons](docs/beatmap-explorer.md#search-base-difficulty) to Auto maps and other eligible map pickers. Keep the list, map, counts and paging in sync and distinguish played values from base values.
+- [ ] Extend [base difficulty comparisons](docs/beatmap-explorer.md#search-base-difficulty) to the installed beatmap picker in Collection Manager. Keep counts, sorting and paging in sync and preserve the draft on return.
 - [ ] Before adding the [Fun mods shortcut](docs/search.md#mod-filters) for lazer, verify ruleset membership, a separate any-of condition, mixed selection, switching to Strict and saved searches across score and replay filters.
 - [ ] Repeat the [search recovery checks](docs/search.md#state-and-recovery-examples) in native webviews, including four taiko slots with distinct skins and a detached window during primary replay replacement.
 

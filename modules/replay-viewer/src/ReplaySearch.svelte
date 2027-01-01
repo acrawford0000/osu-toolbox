@@ -4,6 +4,7 @@
     BeatmapStats,
     type BeatmapDetails,
     Button,
+    ComparisonFields,
     PlayedFilters,
     FilterPanel,
     CopyAction,
@@ -62,8 +63,11 @@
   const broaden = $derived(compare && !quick && root.scope === 'set');
   const exact = $derived(compare && !across && !broaden);
   const comparingStats = $derived(filters.parsed.comparisons.length > 0);
-  const playedOnly = $derived(comparingStats || filters.mods.values.length > 0);
-  const recordingsOnly = $derived(!!(filters.player || filters.origin || playedOnly));
+  const recordingScope = $derived(
+    !!(filters.player || filters.origin || filters.mods.values.length),
+  );
+  const playedOnly = $derived(comparingStats && filters.auto !== 'only');
+  const recordingsOnly = $derived(recordingScope || playedOnly);
   const auto = $derived(
     detail || quick || recordingsOnly ? 'off' : (filters.auto ?? (compare ? 'include' : 'off')),
   );
@@ -221,6 +225,7 @@
         if (library) {
           result.maps = library.items;
           result.total = library.total;
+          result.unknown = library.unknown;
           const next = (maps ?? 0) + library.items.length;
           result.mapNext = library.items.length && next < library.total ? next : null;
         }
@@ -467,7 +472,8 @@
         size="sm"
         bind:open={filters.more}
         active={!!(
-          playedOnly ||
+          comparingStats ||
+          filters.mods.values.length ||
           filters.collection ||
           filters.origin ||
           (compare && !across && !detail)
@@ -484,13 +490,19 @@
                 />
                 <Checkbox
                   label="Auto only"
-                  disabled={recordingsOnly}
+                  disabled={recordingScope}
                   bind:checked={() => auto === 'only', (v) => changeAuto(v ? 'only' : 'include')}
                 />
               {/if}
               {@render toggle()}
-              {#if playedOnly && !detail}
-                <Text size="tiny" tone="muted">Played filters limit results to recordings.</Text>
+              {#if auto === 'only' && comparingStats}
+                <Text size="tiny" tone="muted">Base difficulty · Native mode, no mods</Text>
+              {:else if filters.mods.values.length && !detail}
+                <Text size="tiny" tone="muted">Mod filters limit results to recordings.</Text>
+              {:else if playedOnly && !detail && !recordingScope}
+                <Text size="tiny" tone="muted">
+                  Played difficulty · Choose Auto only for base values.
+                </Text>
               {:else if recordingsOnly && !detail}
                 <Text size="tiny" tone="muted">
                   Choose All players and All recordings to include Auto.
@@ -567,19 +579,29 @@
               <Checkbox label="Keep map time when switching A" bind:checked={keep} />
             {/if}
           {/if}
-          <PlayedFilters
-            mods={modOptions()}
-            bind:selection={
-              () => filters.mods,
-              (value) => {
-                filters.mods = value;
-                filters.first();
+          {#if auto === 'only'}
+            <Note>Search base difficulty without mods. Try ar&gt;9 or stars&gt;5.</Note>
+            <ComparisonFields
+              fields={recordingFields}
+              model={numericInput}
+              bind:query={() => filters.query, (value) => filters.update('query', value)}
+            />
+          {:else}
+            <PlayedFilters
+              mods={modOptions()}
+              bind:selection={
+                () => filters.mods,
+                (value) => {
+                  filters.mods = value;
+                  filters.first();
+                }
               }
-            }
-            fields={recordingFields}
-            model={numericInput}
-            bind:query={() => filters.query, (value) => filters.update('query', value)}
-          /><Layout kind="actions"><Button variant="outline" onclick={close}>Done</Button></Layout>
+              fields={recordingFields}
+              model={numericInput}
+              bind:query={() => filters.query, (value) => filters.update('query', value)}
+            />
+          {/if}
+          <Layout kind="actions"><Button variant="outline" onclick={close}>Done</Button></Layout>
         {/snippet}
       </FilterPanel>
     {/snippet}
@@ -608,6 +630,12 @@
           </Button>
         {:else if result}
           {#if page.warning}<Note live>{page.warning}</Note>{/if}
+          {#if auto === 'only' && result.unknown}
+            <Note live>
+              {result.unknown.toLocaleString()} skipped for missing base values. In Beatmap Explorer,
+              choose Filters → Index base difficulty.
+            </Note>
+          {/if}
           {#if result.indexing}<Note live>
               Finding exported files in the background. Results will update as they become
               available.
