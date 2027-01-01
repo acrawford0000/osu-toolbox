@@ -915,6 +915,9 @@ async function importedScores(page: Page) {
               return;
             case 'score_replays':
               return { available: [], warning: false };
+            case 'score_link':
+              if (args?.id !== 'score-1') throw 'No score link available.';
+              return 'https://osu.ppy.sh/scores/900';
             case 'score_scan':
               revision = 'v2';
               return { completed: 1, errors: [], cancelled: false, newScores: 0 };
@@ -1229,6 +1232,41 @@ test('toolbox · installation detection is opt-in, displays native paths and onl
     expect(browserState).not.toContain(path);
     expect(JSON.stringify(calls)).not.toContain(JSON.stringify(path));
   }
+});
+
+test('copying a score link works offline and reports clipboard or ID problems', async ({
+  page,
+}) => {
+  await importedScores(page);
+  await page.addInitScript(() => {
+    const copied: string[] = [];
+    Object.defineProperty(navigator, 'clipboard', {
+      value: {
+        async writeText(text: string) {
+          if (copied.length) throw new Error('clipboard denied');
+          copied.push(text);
+        },
+      },
+    });
+    Object.assign(window, { copied });
+  });
+  await start(page);
+  await button(page, 'Open imported scores').click();
+  await page.getByRole('button', { name: /Inspect Song 1/ }).click();
+  const copy = button(page, 'Copy score link');
+  await copy.press('Enter');
+  await expect(page.getByText('Score link copied.')).toBeVisible();
+  await expect(copy).toBeFocused();
+  await copy.click();
+  await expect(page.getByText(/Copy this link manually.*scores\/900/)).toBeVisible();
+  await page.keyboard.press('Escape');
+  await page.getByRole('button', { name: /Inspect Song 2/ }).click();
+  await copy.click();
+  await expect(page.getByText('No score link available.')).toBeVisible();
+  await expect(page.getByRole('dialog')).not.toContainText('scores/900');
+  expect(await page.evaluate(() => Reflect.get(window, 'copied'))).toEqual([
+    'https://osu.ppy.sh/scores/900',
+  ]);
 });
 
 test('toolbox · shared Toolbox copies', async ({ page }) => {

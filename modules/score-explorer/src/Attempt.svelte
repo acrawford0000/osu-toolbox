@@ -30,7 +30,7 @@
     type Score,
   } from '@osu-toolbox/score-queries';
   import type { Workspace } from './workspace.svelte';
-  import { pp, acc, sources, day } from './play';
+  import { pp, acc, sources, day, reason } from './play';
   import { illustration } from './preview';
 
   let {
@@ -79,6 +79,8 @@
   let trackId = $derived(view.sample ? 'sample:' + s.mapHash : s.mapHash || s.id);
   let playing = $derived(playback.track?.id === trackId && playback.playing);
   let pending = $state(false);
+  let copying = $state(false);
+  let linkStatus = $state('');
   let failure = $state('');
   let active = true;
   let pattern = $state.raw<PatternEntry>();
@@ -118,6 +120,27 @@
       if (extraArtwork) URL.revokeObjectURL(extraArtwork);
     };
   });
+
+  async function copyScoreLink() {
+    const desktop = view.desktop;
+    if (!desktop || copying) return;
+    copying = true;
+    linkStatus = '';
+    try {
+      const url = await desktop.scoreLink(s.id);
+      if (!active || !view.details || view.details.id !== s.id) return;
+      try {
+        await navigator.clipboard.writeText(url);
+        linkStatus = 'Score link copied.';
+      } catch {
+        linkStatus = 'Clipboard unavailable. Copy this link manually. ' + url;
+      }
+    } catch (e) {
+      linkStatus = reason(e);
+    } finally {
+      copying = false;
+    }
+  }
 
   async function playSong() {
     if (pending) return;
@@ -186,6 +209,9 @@
         </Button>
       {/if}
       {#if view.desktop}
+        <Button variant="secondary" size="sm" aria-disabled={copying} onclick={copyScoreLink}>
+          <Icon name="Copy" />{copying ? 'Finding link…' : 'Copy score link'}
+        </Button>
         {#if watchReplay?.()}
           <Button
             size="sm"
@@ -233,6 +259,7 @@
       <Text size="tiny" tone="muted">{warning ? 'Local status unknown' : 'No local replay'}</Text>
     {/if}
   </Layout>
+  {#if linkStatus}<Note live><Text>{linkStatus}</Text></Note>{/if}
   {#if remote && remote.state !== 'available'}
     <Note live>
       {remote.state === 'unavailable'

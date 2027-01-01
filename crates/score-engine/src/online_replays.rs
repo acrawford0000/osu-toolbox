@@ -680,16 +680,41 @@ pub fn has_cached_replay(path: &Path, cache: &Path, id: &str) -> Result<bool, St
 
 pub fn preferred_score_url(path: &Path, id: &str) -> Result<String, String> {
     let c = replays::open_read_only(path)?;
-    let rows = replays::records(&c, id)?;
-    let choices = candidates(&rows);
-    let choice = choices
+    // Read one extra alias so a truncated group cannot hide a conflicting ID.
+    let rows = replays::record_group(&c, id, 65)?;
+    let primary = rows
         .iter()
-        .find(|item| item.key.matches('/').count() == 1)
-        .or_else(|| choices.first())
-        .ok_or("This score has no online score ID")?;
-    let legacy = choice.key.matches('/').count() != 1;
-    let id = choice.key.rsplit('/').next().ok_or("Missing score ID")?;
-    crate::links::score_url(id, choice.score.mode, legacy)
+        .find(|row| row.id == id)
+        .ok_or("Unknown score")?;
+    // A direct ID remains useful without local beatmap bytes. A linked
+    // recording must still agree with the chosen play before lending its ID.
+    let aliases = rows
+        .iter()
+        .filter(|row| crate::lazer::linked_play(primary, row));
+    for legacy in [false, true] {
+        let url = |row: &Score| {
+            let value = if legacy {
+                &row.legacy_online_id
+            } else {
+                &row.solo_online_id
+            };
+            let number = value.as_deref().filter(|v| v.len() <= 19)?;
+            crate::links::score_url(number, row.mode, legacy).ok()
+        };
+        if let Some(link) = url(primary) {
+            return Ok(link);
+        }
+        if rows.len() > 65 {
+            continue;
+        }
+        let mut links = aliases.clone().filter_map(url);
+        if let Some(link) = links.next()
+            && links.all(|other| other == link)
+        {
+            return Ok(link);
+        }
+    }
+    Err("This score has no online score ID".into())
 }
 #[cfg(test)]
 #[path = "online_replays_tests.rs"]

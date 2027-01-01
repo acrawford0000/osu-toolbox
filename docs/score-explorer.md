@@ -61,6 +61,8 @@ Try `ar>10 stars>5`. Approach rate uses the play’s mods and clock speed. AR9 w
 
 Choose Cards or Table and open a play. The popup contains the cover, difficulty, judgments, PP, FC estimate, retry and available replay actions, and the attempt comparison. Go to another play using the controls at the top or select an earlier attempt in the history. The comparison can include a play outside the current filters. Escape or Close returns focus to the opener without rearranging the page.
 
+Choose **Copy score link** to copy the official osu! address for an imported play. This works offline and needs no API connection. It prefers a unified score ID and falls back to a ruleset-specific legacy ID. Local-only scores can lack either ID. Copying the address does not check whether the online score or replay is still available. If clipboard access fails, the dialog shows the link for manual copying.
+
 Use the selector beside the page numbers to adjust the page size. Explore starts at **36**. Choose 12, 24, 36, 48, 72 or 96. The choice persists locally across Cards and Table. The offline sample has 73 matching one-miss plays so you can test a partial last page.
 
 **Progression** plots filtered monthly or yearly averages and retains the period table. Save searches, copy a page or export filtered results as CSV. Missing media leaves the play available.
