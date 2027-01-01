@@ -100,7 +100,7 @@
       {/if}
     {/if}
     {#if !r.auto}
-      {@const { status, pp, ur, simulatedFinal } = p.hudFor(r, time)}
+      {@const { status, pp, ur, hp, simulatedFinal } = p.hudFor(r, time)}
       <Layout kind="between">
         <Note>{playbackLabel(r)}</Note>
         <Text size="small">{pp}{ur ? ' · ' + ur : ''}</Text>
@@ -131,12 +131,9 @@
           ? ' · ' + r.lazer.pp.toFixed(1) + ' pp'
           : ''}
       </Note>
+      {#if f && hp != null}<Note>{Math.round(hp * 100)}% HP · simulated</Note>{/if}
     {/if}
     {#if f}
-      {#if !r.auto}
-        {@const hp = p.hudFor(r, time).hp}
-        {#if hp != null}<Note>{Math.round(hp * 100)}% HP · simulated</Note>{/if}
-      {/if}
       {#if r.mode === 2}<Text size="tiny" tone="muted">
           Left and right inferred from movement
         </Text>{/if}

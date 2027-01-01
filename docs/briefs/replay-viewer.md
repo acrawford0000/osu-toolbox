@@ -21,6 +21,8 @@ Use Rust for stable and lazer gameplay across standard, taiko, catch and mania. 
 
 ## Current work
 
+- **HUD timing and text** — Use the latest object end for progress widgets, including an earlier hold that outlasts the final tap. In a synthetic four-ruleset check the default counters and two playback info lines needed 23 width measurements on first draw, zero on an unchanged redraw and 15 after changing the counters. The focused browser fixture checks identical pixels on repeat. These are Canvas operation counts, with no inference about desktop frame rates or GPU utilization.
+
 - **Solo seek rail in Toolbox** — Use the recorded rate and native ruleset for bounded rosu-pp section peaks. Preserve event markers, seeking and the optional waveform. Density is the fallback for unsupported charts and remains the default for comparisons and detached timelines. The expand arrow owns only the native fullscreen transition it requested. The optional fullscreen rail defaults off, persists independently of collapse state and stays out of comparison and grid controls. Check browser behavior with synthetic recordings and the native boundary with a mock. Real multi-monitor, maximized and restored window bounds still need desktop verification.
 
 - **Linked windows and playback in Slint** — Compare the same installed difficulty in A–B or A–D. Keep playback running across Viewer, Linked windows and All inputs. Preserve other slots when changing layout. The hitsounds level remains session-wide. Verify with the viewer-ui comparison script and the native viewer-pages scenarios.

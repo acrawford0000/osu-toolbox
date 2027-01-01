@@ -1,5 +1,6 @@
 import { type Beatmap, type Skin, sample } from './model.ts';
 import { autoReplay } from './auto.ts';
+import { lastEnd } from './clock.ts';
 import { playfield, chart } from './playfield.ts';
 import { skinLayer } from './skin-hud.ts';
 import { finite, type Drawable } from './skin-layout.ts';
@@ -59,7 +60,7 @@ export function createHudSampler(map: Beatmap) {
   buffer.width = 1024;
   buffer.height = 640;
   const ctx = buffer.getContext('2d', { willReadFrequently: true });
-  const end = map.objects.at(-1)!.end;
+  const end = lastEnd(map);
   const start = map.objects[0]!.time;
   return (target: HTMLCanvasElement, skin: Skin, widget: Widget, fraction: number) => {
     if (!ctx) return false;

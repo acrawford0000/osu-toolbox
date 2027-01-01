@@ -6,7 +6,7 @@ import { clamp } from './playfield.ts';
 import { analysisFor } from './review.ts';
 import { estimateText, livePp, playbackLabel } from './performance.ts';
 import { points, windows } from './windows.ts';
-import { rateAt } from './clock.ts';
+import { lastEnd, rateAt } from './clock.ts';
 import { animated, skinImage } from './skin.ts';
 import { drawFlag } from './flags.ts';
 import { assetName, cssColor, finite, progressSize, string, type Drawable } from './skin-layout.ts';
@@ -643,7 +643,7 @@ function local(
     if (hp != null) stats.push(Math.round(hp * 100) + '% HP');
     paintText(s, d, stats.join(' · '), 21, 375);
     ctx.translate(0, 28);
-    paintText(s, d, playbackLabel(replay), 16);
+    paintText(s, d, playbackLabel(replay), 16, undefined, 1);
   } else if (name === 'SkinnableSprite') {
     const img = skinImage(skin, string(d.settings.sprite_name, 1024));
     if (!img) return;
@@ -854,7 +854,7 @@ export function skinLayer(s: Scene, drawables: Drawable[], area: SkinArea) {
   if (!drawables.length) return;
   const results = skinJudgements(s);
   const index = before(results, s.time);
-  const end = s.map.objects.at(-1)?.end ?? 0;
+  const end = lastEnd(s.map);
   function draw(entries: Drawable[], region: SkinArea) {
     for (const d of entries) {
       if (!d.scale[0] || !d.scale[1]) continue;

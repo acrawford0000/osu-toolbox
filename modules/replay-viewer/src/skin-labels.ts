@@ -87,7 +87,8 @@ export function beatmapLabel(s: Pick<Scene, 'map' | 'replay' | 'time'>, d: Drawa
   return text;
 }
 
-// Keep one measurement per drawable and recording. Drawing with the live
+// Retain only the current width per line, drawable and recording. The Toolbox
+// playback info has two lines with different fonts. Drawing with the live
 // context preserves clipping, text shaping and subpixel placement. Caching a
 // separate canvas per label cost more than redrawing the existing glyphs.
 type Measurement = {
@@ -96,7 +97,7 @@ type Measurement = {
   direction: CanvasDirection;
   width: number;
 };
-let measurements = new WeakMap<Drawable, WeakMap<Replay, Measurement>>();
+let measurements = new WeakMap<Drawable, WeakMap<Replay, [Measurement?, Measurement?]>>();
 const fonts = (typeof document === 'undefined' ? globalThis : document) as { fonts?: FontFaceSet };
 let fontGeneration = 0;
 function invalidateFonts() {
@@ -106,19 +107,28 @@ function invalidateFonts() {
 fonts.fonts?.addEventListener('loadingdone', invalidateFonts);
 fonts.fonts?.addEventListener('loadingerror', invalidateFonts);
 
-function labelWidth(s: Scene, d: Drawable, font: string, text: string) {
+function labelWidth(s: Scene, d: Drawable, font: string, text: string, line: 0 | 1) {
   const { ctx, replay } = s;
   let byReplay = measurements.get(d);
-  const last = byReplay?.get(replay);
+  let lines = byReplay?.get(replay);
+  const last = lines?.[line];
   if (last && text === last.text && font === last.font && ctx.direction === last.direction)
     return last.width;
   if (!byReplay) measurements.set(d, (byReplay = new WeakMap()));
   const width = ctx.measureText(text).width;
-  byReplay.set(replay, { text, font, direction: ctx.direction, width });
+  if (!lines) byReplay.set(replay, (lines = []));
+  lines[line] = { text, font, direction: ctx.direction, width };
   return width;
 }
 
-export function paintText(s: Scene, d: Drawable, input: string, size: number, width?: number) {
+export function paintText(
+  s: Scene,
+  d: Drawable,
+  input: string,
+  size: number,
+  width?: number,
+  line: 0 | 1 = 0,
+) {
   const { ctx } = s;
   const text = input.slice(0, 256);
   const weight = Math.max(300, finite(d.settings.text_weight, 400, 900));
@@ -128,8 +138,11 @@ export function paintText(s: Scene, d: Drawable, input: string, size: number, wi
   ctx.textAlign = 'left';
   ctx.fillStyle = cssColor(d.settings.text_colour) ?? light;
   const measured =
-    d.name === 'PlayerName' || d.name === 'TextElement' || d.name === 'BeatmapAttributeText'
-      ? labelWidth(s, d, font, text)
+    d.name === 'PlayerName' ||
+    d.name === 'TextElement' ||
+    d.name === 'BeatmapAttributeText' ||
+    d.name.startsWith('Toolbox')
+      ? labelWidth(s, d, font, text, line)
       : ctx.measureText(text).width;
   const w = width === undefined ? measured : Math.min(measured, width);
   if (d.name.startsWith('Toolbox') || d.name.startsWith('Legacy')) {
