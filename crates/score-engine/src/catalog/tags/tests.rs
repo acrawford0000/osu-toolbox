@@ -69,6 +69,14 @@ fn scores_use_exact_verified_revisions_and_do_not_leak_history_to_the_catalog() 
     db.execute("INSERT INTO score_links VALUES('alias','canonical')", [])?;
     let result = profile.cached_pattern_tags()?;
     assert_eq!((result.total, result.missing), (3, 2));
+    assert_eq!(
+        result.gaps,
+        [(
+            "00079298906a0d14f1c352d33f888985".into(),
+            None,
+            PatternGap::Pending
+        )]
+    );
     assert_eq!(result.items.len(), 1);
     assert_eq!(result.items[0].revision, hash);
     assert_eq!(result.items[0].mode, 0);
@@ -86,6 +94,7 @@ fn scores_use_exact_verified_revisions_and_do_not_leak_history_to_the_catalog() 
     })?;
     assert_eq!(progress, (3, 3));
     assert_eq!((tags.total, tags.missing), (3, 2));
+    assert_eq!(tags.gaps[0].2, PatternGap::Unavailable);
     assert_eq!(tags.items, result.items);
     assert_eq!(
         db.query_row(
@@ -296,6 +305,8 @@ fn nonstandard_community_requires_a_verified_native_mode_and_converts_are_exclud
     assert_eq!(profile.cached_pattern_tags()?.items.len(), 1);
     let result = profile.pattern_tags(|_, _| false)?;
     assert_eq!((result.total, result.converted, result.missing), (5, 1, 0));
+    assert_eq!(result.gaps[0].1, Some(0));
+    assert_eq!(result.gaps[0].2, PatternGap::Converted);
     let mut modes: Vec<_> = result.items.iter().map(|v| v.mode).collect();
     modes.sort_unstable();
     assert_eq!(modes, [0, 1, 2, 3]);
@@ -387,10 +398,49 @@ fn published_misses_retry_the_private_index_only_under_its_own_grants() -> Test 
         "stable",
     )?;
     assert!(host.beatmap_bytes(&hash)?.is_none());
-    assert_eq!(peer.pattern_tags(|_, _| false)?.missing, 1);
-    assert_eq!(host.pattern_tags(|_, _| false)?.abstained, 1);
+    assert_eq!(
+        peer.pattern_tags(|_, _| false)?.gaps[0].2,
+        PatternGap::Unavailable
+    );
+    let resolved = host.pattern_tags(|_, _| false)?;
+    assert_eq!(resolved.abstained, 1);
+    assert_eq!(
+        resolved.gaps,
+        [(hash.clone(), Some(2), PatternGap::LowConfidence)]
+    );
     assert!(peer.beatmap_bytes(&hash)?.is_none());
-    assert_eq!(peer.cached_pattern_tags()?.reused, 1);
+    let cached = peer.cached_pattern_tags()?;
+    assert_eq!(cached.reused, 1);
+    assert_eq!(cached.gaps, resolved.gaps);
+    Ok(())
+}
+
+#[test]
+fn verified_unsupported_map_is_neither_an_abstention_nor_a_missing_file() -> Test {
+    let root = tempdir()?;
+    let stable = root.path().join("stable");
+    let songs = stable.join("Songs");
+    fs::create_dir_all(&songs)?;
+    let file = map(0, 1).replace("0,500,4,2,0,100,1,0", "");
+    let hash = format!("{:x}", md5::compute(&file));
+    fs::write(songs.join("no-timing.osu"), file)?;
+    let profile = Profile::open(root.path())?;
+    profile.add(Installation::Stable(&stable, None))?;
+    score(
+        &Connection::open(profile.database())?,
+        "one",
+        &hash,
+        0,
+        "stable",
+    )?;
+    profile.refresh_beatmaps()?;
+    let result = profile.pattern_tags(|_, _| false)?;
+    assert_eq!(result.abstained, 0);
+    assert_eq!(result.gaps, [(hash, Some(0), PatternGap::Unsupported)]);
+    assert_eq!(
+        profile.cached_pattern_tags()?.gaps[0].2,
+        PatternGap::Pending
+    );
     Ok(())
 }
 

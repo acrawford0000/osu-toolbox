@@ -819,6 +819,22 @@ enum OnlineState {
     RateLimited,
 }
 
+/// Resolve a selected play's official score link without contacting osu!.
+///
+/// # Errors
+/// Rejects unavailable libraries and scores without a usable online ID.
+#[tauri::command]
+pub async fn score_link(window: Window, id: ScoreId) -> Reply<String> {
+    library(window, move |profile, _, _| {
+        const FAILED: &str = "No score link available. Check that the play has an online score ID.";
+        let bytes = profile
+            .request(Service::ScoreUrl(&id.0))
+            .map_err(safe_error(FAILED))?;
+        serde_json::from_slice(&bytes).map_err(|_| FAILED)
+    })
+    .await
+}
+
 /// Check online availability for one selected play using the shared connection.
 ///
 /// # Errors

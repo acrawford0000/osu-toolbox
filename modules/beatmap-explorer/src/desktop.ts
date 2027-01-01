@@ -1,4 +1,5 @@
 import type { CollectionInfo, ReadBeatmapDetails } from '@osu-toolbox/ui';
+import type { PlayedComparison } from '@osu-toolbox/score-queries';
 
 export interface MapInfo {
   revision: string;
@@ -18,11 +19,11 @@ export interface Explorer {
   sources(): Promise<Source[]>;
   collections(): Promise<CollectionInfo[]>;
   snapshot(): Promise<ArrayBuffer>;
-  matches(token: string, query: Scope): Promise<ArrayBuffer>;
+  matches(token: string, query: Scope & { comparisons: PlayedComparison[] }): Promise<ArrayBuffer>;
   rows(token: string, ids: string[]): Promise<MapInfo[]>;
   siblings(token: string, id: string, installation: string, offset: number): Promise<SetPage>;
   cover(id: string): Promise<ArrayBuffer>;
-  analyze(progress: (done: number, total: number) => void): Promise<boolean>;
+  analyze(progress: (done: number, total: number) => void, difficulty?: boolean): Promise<boolean>;
   refresh(): Promise<{ warnings: number }>;
   progress(): Promise<[string, number, number] | null>;
   cancel(): Promise<void>;

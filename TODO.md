@@ -14,7 +14,7 @@ Open work only. Start with the [app index](docs/README.md) and the current app b
 
 See the [search behavior plan](docs/search.md) for supported scopes, owners and acceptance examples.
 
-- [ ] Extend the [played comparison syntax](docs/search.md#search-played-difficulty-in-toolbox) to Beatmap Explorer, Auto maps and other eligible map pickers using clearly labeled base difficulty. Keep the list, map, counts and paging in sync.
+- [ ] Extend [base difficulty comparisons](docs/beatmap-explorer.md#search-base-difficulty) to Auto maps and other eligible map pickers. Keep the list, map, counts and paging in sync and distinguish played values from base values.
 - [ ] Before adding the [Fun mods shortcut](docs/search.md#mod-filters) for lazer, verify ruleset membership, a separate any-of condition, mixed selection, switching to Strict and saved searches across score and replay filters.
 - [ ] Repeat the [search recovery checks](docs/search.md#state-and-recovery-examples) in native webviews, including four taiko slots with distinct skins and a detached window during primary replay replacement.
 
@@ -26,7 +26,7 @@ See the [search behavior plan](docs/search.md) for supported scopes, owners and 
 
 - [ ] Enable automatic Toolbox updates through the shared updater. Verify signed releases, update prompts and portable fallback.
 - [ ] Before publishing, provision the Toolbox signing key and feed, then verify installed upgrades on Windows, both restart choices, a metered connection and preservation of shared data on uninstall.
-- [ ] Measure whether additional independent publishers justify [per-snapshot staging references](docs/shared-score-storage.md#history-schema-3). Test two different prior values for one path, offline history, private recovery, interrupted cleanup and separate restores before expanding the single-suite overlay.
+- [ ] Measure net disk savings from [per-snapshot staging references](docs/shared-score-storage.md#history-schema-3) on representative independent publishers. Include reference overhead and retained versions. Verify private recovery, interrupted cleanup and separate restores across publishers before expanding the single-suite overlay.
 - [ ] **Global Japanese romanization.** Generate real Japanese readings and romaji for titles, including kanji and kana, when the supplied Latin metadata is missing, unchanged or incorrect. Research an offline tokenizer and dictionary, licensing, names and ambiguous readings. Add a reversible Toolbox-wide setting that updates every app immediately without a rescan, keeps the original metadata intact and lets users search both forms. Verify with real titles where the old switch had no effect.
 - [ ] Verify native webviews on Linux X11, Wayland and macOS, including high DPI and assistive technology.
 
@@ -53,11 +53,10 @@ See the [search behavior plan](docs/search.md) for supported scopes, owners and 
 
 ### [Score Explorer](docs/score-explorer.md) · [Migration](https://github.com/acrawford0000/osu-toolbox/issues/1)
 
-- [ ] Retire the rosu-pp calculator option while retaining the performance calculator settings section for future alternatives. Audit shared calculation dependencies before removing code.
-- [ ] Improve map classifier coverage. Break down untagged maps by star rating and ruleset to test whether low-star maps dominate. Separate unprocessed maps and missing files from low-confidence classifications.
+- [ ] Use the [untagged map breakdown](docs/gameplay-tags.md#check-which-maps-lack-labels) with an authorized representative library to measure low-star prevalence by ruleset. Check independent labels before adjusting classifier thresholds.
 - [ ] Validate compatibility with installed release fixtures across schema versions, profile aliases and unsupported calculator revisions. Compare a complete 61,206-play native launch with the original. Profile worker-based search indexing and paged IPC before increasing bounds.
 - [ ] Expand [gameplay validation](docs/gameplay-benchmark.md) with independent, tagged catch and taiko sets and a fresh mania holdout. Evaluate mode conversions separately before labeling them.
-- [ ] Complete remaining account linking, missing-map recovery and direct score and replay actions. Keep the local workflow available offline.
+- [ ] Complete account linking, missing-map recovery and direct score and replay actions beyond [copying the score link](docs/score-explorer.md#compare-attempts). Keep the local workflow available offline.
 - [ ] Validate pause, cancellation, resume, partial failures, offline operation, downloads, credentials, privacy and transfer of existing settings before retiring any old path.
 - [ ] Compare native cold startup, idle RAM, scan throughput, time to first results, large-library scrolling, memory and binary size. Use the same fixtures and hardware. Record unsupported behavior and regression thresholds.
 

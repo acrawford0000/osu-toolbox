@@ -81,7 +81,7 @@ export class Snapshot {
       if (this.data.getUint32(i * 20) === key && this.id(i) === id) return i;
     return -1;
   }
-  filter(scope: Filters, estimates: boolean, masks?: DataView) {
+  filter(scope: Filters, estimates: boolean, masks?: DataView, numeric = false) {
     if (masks && masks.byteLength !== this.count * 4)
       throw Error('The library has changed. Reload the map.');
     const terms = scope.search.trim().toLowerCase().split(/\s+/).filter(Boolean);
@@ -94,15 +94,21 @@ export class Snapshot {
       (tags) =>
         !scope.tag || (scope.tag === '__untagged' ? !tags.length : tags.includes(scope.tag)),
     );
-    if (!masks && !scope.mode && !scope.tag) return this.all;
-    return this.all.filter((i) => {
+    let unknown = 0;
+    if (!masks && !scope.mode && !scope.tag) return { matches: this.all, unknown };
+    const matches = this.all.filter((i) => {
       if (scope.mode && this.mode(i) !== Number(scope.mode)) return false;
       const skip = !estimates && this.estimated(i),
         idx = this.labelId(i);
       if (skip ? !!scope.tag && scope.tag !== '__untagged' : !allowed[idx]) return false;
       if (!masks) return true;
       const mask = masks.getUint32(i * 4, true);
-      return !!(mask >>> 31) && ((mask | (skip ? hidden : (byLabel[idx] ?? 0))) & want) === want;
+      if (((mask | (skip ? hidden : (byLabel[idx] ?? 0))) & want) !== want) return false;
+      // A comparison leaves at most 30 word bits. Count unknowns only
+      // within the other filters, including words matched by a tag.
+      if (numeric && (mask & 0x40000000) !== 0) unknown++;
+      return !!(mask >>> 31);
     });
+    return { matches, unknown };
   }
 }

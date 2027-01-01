@@ -24,7 +24,7 @@ impl Score {
 
 // Match the decimal f32 sent in the score snapshot. Simply widening 9.1_f32
 // would make it greater than the query boundary 9.1 in recording searches.
-fn snapshot_number(value: f32) -> f64 {
+pub(crate) fn snapshot_number(value: f32) -> f64 {
     if value.fract() == 0. {
         return f64::from(value);
     }

@@ -307,6 +307,76 @@ fn compact_history_upgrades_old_rows_atomically_and_preserves_absent_maps() -> T
 }
 
 #[test]
+fn independent_publishers_keep_distinct_prior_revisions_and_duplicate_equal_rows() -> Test {
+    let tmp = tempdir()?;
+    let shared = tmp.path().join("shared");
+    let game = tmp.path().join("game");
+    common::fixture(&game, 1)?;
+    let map = game.join("Songs/Sample/synthetic.osu");
+    let original = fs::read_to_string(&map)?;
+    let middle = original.replace("Test difficulty", "Middle");
+    let latest = original.replace("Test difficulty", "Latest difficulty");
+    fs::write(
+        map.with_file_name("steady.osu"),
+        original.replace("Test difficulty", "Steady"),
+    )?;
+    let suite = Profile::open_suite(&shared, &[])?;
+    suite.add(Installation::Stable(&game, None))?;
+    suite.select(Calculator::Rosu)?;
+    assert!(suite.scan(Scan::Incremental)?.errors.is_empty());
+    suite.wait_for_calculator()?;
+
+    fs::write(&map, &middle)?;
+    let second = Profile::open_shared(&tmp.path().join("second"), &shared)?;
+    second.refresh_beatmaps()?;
+    fs::write(&map, &latest)?;
+    let third = Profile::open_shared(&tmp.path().join("third"), &shared)?;
+    third.refresh_beatmaps()?;
+
+    let db = rusqlite::Connection::open(shared.join("beatmaps-v1.sqlite"))?;
+    db.execute(
+        "ATTACH DATABASE ?1 AS second",
+        [second.database().to_str().ok_or("path")?],
+    )?;
+    db.execute(
+        "ATTACH DATABASE ?1 AS third",
+        [third.database().to_str().ok_or("path")?],
+    )?;
+    let revision = |text: &str| format!("{:x}", md5::compute(text));
+    let versions: (String, String, String) = db.query_row(
+        "SELECT a.hash,b.hash,c.hash FROM main.suite_previous a
+         JOIN second.beatmap_files b USING(path) JOIN main.beatmap_files c USING(path)
+         WHERE a.hash=?1",
+        [revision(&original)],
+        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+    )?;
+    assert_eq!(
+        versions,
+        (revision(&original), revision(&middle), revision(&latest))
+    );
+    let copies: (i64, i64) = db.query_row(
+        "WITH staged AS (
+           SELECT path,root,stamp,hash,data,present FROM second.beatmap_files UNION ALL
+           SELECT path,root,stamp,hash,data,present FROM third.beatmap_files)
+         SELECT count(*),count(p.path) FROM staged LEFT JOIN main.beatmap_files p
+         USING(path,root,stamp,hash,data,present)",
+        [],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )?;
+    // Both copies of Steady plus the latest revision match the publication.
+    assert_eq!(copies, (4, 3));
+    drop(db);
+    drop(suite);
+    fs::rename(&game, tmp.path().join("offline"))?;
+    let reopened = Profile::open_suite(&shared, &[])?;
+    assert_eq!(
+        history(&reopened)?["scores"][0]["mapHash"],
+        revision(&original)
+    );
+    Ok(())
+}
+
+#[test]
 fn pins_survive_peer_changes_and_recover_from_separate_restores() -> Test {
     let tmp = tempdir()?;
     let shared = tmp.path().join("shared");

@@ -2,7 +2,13 @@ export { type CollectionFilter } from './collection.ts';
 export { buildBeatmapAtlas } from './atlas.ts';
 export type { ScoreMapData } from './atlas-types.ts';
 export type { ScoreMapFilters } from './mapQueries.ts';
-export { patternLabel, tagLabel, type PatternCount, type PatternEntry } from './patterns.ts';
+export {
+  patternLabel,
+  tagLabel,
+  type PatternCount,
+  type PatternEntry,
+  type PatternGap,
+} from './patterns.ts';
 export * from './model.ts';
 export * from './modFilter.ts';
 export { playedDifficulty } from './difficulty.ts';

@@ -1,6 +1,6 @@
 // Adapted from osu! Score Explorer d4c00c2 (GPL-3.0-only). See THIRD_PARTY_NOTICES.md.
 import { CollectionIndex, collectionMatch } from './collection.ts';
-import { PatternIndex, type PatternEntry } from './patterns.ts';
+import { PatternIndex, type PatternEntry, type PatternGap } from './patterns.ts';
 import { buildAtlas } from './atlas.ts';
 import { ScoreMapIndex, type ScoreMapFilters } from './mapQueries.ts';
 import { modConfiguration } from './searchText.ts';
@@ -295,8 +295,8 @@ export class ScoreStore {
     this.invalidate();
   }
 
-  setPatterns(items: PatternEntry[]) {
-    this.patterns = new PatternIndex(items);
+  setPatterns(items: PatternEntry[], gaps?: PatternGap[]) {
+    this.patterns = new PatternIndex(items, gaps);
     this.view = undefined;
   }
 

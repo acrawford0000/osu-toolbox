@@ -524,7 +524,7 @@ pub(crate) fn records(c: &Connection, id: &str) -> Result<Vec<Score>, String> {
     record_group(c, id, -1)
 }
 
-fn record_group(c: &Connection, id: &str, aliases: i32) -> Result<Vec<Score>, String> {
+pub(super) fn record_group(c: &Connection, id: &str, aliases: i32) -> Result<Vec<Score>, String> {
     let mut q = c
         .prepare_cached(
             "SELECT data FROM scores WHERE id=?1 OR id IN (

@@ -1,4 +1,8 @@
-import type { Score as Play, PatternEntry as PatternTag } from '@osu-toolbox/score-queries';
+import type {
+  Score as Play,
+  PatternEntry as PatternTag,
+  PatternGap,
+} from '@osu-toolbox/score-queries';
 
 import type { Source } from '@osu-toolbox/api-bridge/folders';
 import type { ReadBeatmapDetails } from '@osu-toolbox/ui';
@@ -57,6 +61,7 @@ export interface PatternTags {
   version: string;
   communityVersion: string;
   items: PatternTag[];
+  gaps?: PatternGap[];
   total: number;
   missing: number;
   abstained: number;
@@ -80,13 +85,14 @@ export interface Desktop {
   importFile?(): Promise<ScanReport | null>;
   control(action: Control | 'discard'): Promise<void>;
   progress(): Promise<Progress>;
-  calculator(value: 'rosu' | 'lazer'): Promise<void>;
+  calculator(value: 'lazer'): Promise<void>;
   controlCalculator(action: Control): Promise<void>;
   prioritize(ids: string[]): Promise<void>;
   artwork(id: string): Promise<ArrayBuffer>;
   track(id: string): Promise<ArrayBuffer>;
   replays(ids: string[]): Promise<{ available: string[]; warning: boolean }>;
   check(id: string): Promise<RemoteReplay>;
+  scoreLink(id: string): Promise<string>;
   exportReplay(id: string, online: boolean): Promise<boolean>;
   csv(csv: string): Promise<boolean>;
 }

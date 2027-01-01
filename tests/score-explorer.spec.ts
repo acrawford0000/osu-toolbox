@@ -530,9 +530,10 @@ for (const colorScheme of ['dark', 'light'] as const) {
   );
 }
 
-async function importedNames(page: Page, empty = false) {
+async function importedNames(page: Page, empty = false, legacyCalculator = false) {
   await page.addInitScript(
-    ({ base, empty }) => {
+    ({ base, empty, legacyCalculator }) => {
+      let calculator = legacyCalculator ? 'rosu' : 'lazer';
       const scores = empty
         ? []
         : ['Rin', 'Noa', 'NOA', 'Aki', 'Mika'].map((player, i) => ({
@@ -550,7 +551,7 @@ async function importedNames(page: Page, empty = false) {
       Object.assign(window, {
         isTauri: true,
         __TAURI_INTERNALS__: {
-          async invoke(command: string) {
+          async invoke(command: string, args?: { calculator?: string }) {
             if (command === 'update_startup')
               return Promise.resolve({
                 enabled: true,
@@ -576,7 +577,11 @@ async function importedNames(page: Page, empty = false) {
               case 'score_progress':
                 return { scan: { phase: 'idle' }, calculation: { running: false, updates: [] } };
               case 'score_snapshot':
-                return new TextEncoder().encode(JSON.stringify({ scores })).buffer;
+                return new TextEncoder().encode(JSON.stringify({ scores, calculator })).buffer;
+              case 'score_calculator':
+                if (args?.calculator !== 'lazer') throw Error('Unexpected calculator');
+                calculator = args.calculator;
+                return;
               case 'score_prioritize':
                 return;
               case 'score_replays':
@@ -594,9 +599,31 @@ async function importedNames(page: Page, empty = false) {
         },
       });
     },
-    { base: sample()[0]!, empty },
+    { base: sample()[0]!, empty, legacyCalculator },
   );
 }
+
+test('legacy calculator switch preserves the player and leaves only Lazer in settings', async ({
+  page,
+}) => {
+  await importedNames(page, false, true);
+  await start(page);
+  await button(page, 'Open imported scores').click();
+  const player = page.getByLabel('Player', { exact: true });
+  await player.selectOption('id:42');
+  const settings = button(page, 'Library & settings');
+  await settings.click();
+  await expect(page.getByText(/still uses rosu-pp/)).toBeVisible();
+  await expect(button(page, 'rosu-pp')).toHaveCount(0);
+  await button(page, 'Use Lazer 2026').press('Enter');
+  await expect(player).toHaveValue('id:42');
+  await expect(page.getByRole('article')).toHaveCount(1);
+  await settings.click();
+  await expect(page.getByText('Performance calculator')).toBeVisible();
+  await expect(page.getByText(/Lazer 2026 calculates/)).toBeVisible();
+  await expect(button(page, 'Use Lazer 2026')).toHaveCount(0);
+  await expect(button(page, 'rosu-pp')).toHaveCount(0);
+});
 
 test('toolbox · player names link offline, survive reload and rescan, and split without losing pins or searches', async ({
   page,
@@ -895,6 +922,9 @@ async function importedScores(page: Page) {
               return;
             case 'score_replays':
               return { available: [], warning: false };
+            case 'score_link':
+              if (args?.id !== 'score-1') throw 'No score link available.';
+              return 'https://osu.ppy.sh/scores/900';
             case 'score_scan':
               revision = 'v2';
               return { completed: 1, errors: [], cancelled: false, newScores: 0 };
@@ -1209,6 +1239,41 @@ test('toolbox · installation detection is opt-in, displays native paths and onl
     expect(browserState).not.toContain(path);
     expect(JSON.stringify(calls)).not.toContain(JSON.stringify(path));
   }
+});
+
+test('copying a score link works offline and reports clipboard or ID problems', async ({
+  page,
+}) => {
+  await importedScores(page);
+  await page.addInitScript(() => {
+    const copied: string[] = [];
+    Object.defineProperty(navigator, 'clipboard', {
+      value: {
+        async writeText(text: string) {
+          if (copied.length) throw new Error('clipboard denied');
+          copied.push(text);
+        },
+      },
+    });
+    Object.assign(window, { copied });
+  });
+  await start(page);
+  await button(page, 'Open imported scores').click();
+  await page.getByRole('button', { name: /Inspect Song 1/ }).click();
+  const copy = button(page, 'Copy score link');
+  await copy.press('Enter');
+  await expect(page.getByText('Score link copied.')).toBeVisible();
+  await expect(copy).toBeFocused();
+  await copy.click();
+  await expect(page.getByText(/Copy this link manually.*scores\/900/)).toBeVisible();
+  await page.keyboard.press('Escape');
+  await page.getByRole('button', { name: /Inspect Song 2/ }).click();
+  await copy.click();
+  await expect(page.getByText('No score link available.')).toBeVisible();
+  await expect(page.getByRole('dialog')).not.toContainText('scores/900');
+  expect(await page.evaluate(() => Reflect.get(window, 'copied'))).toEqual([
+    'https://osu.ppy.sh/scores/900',
+  ]);
 });
 
 test('toolbox · shared Toolbox copies', async ({ page }) => {

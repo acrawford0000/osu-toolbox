@@ -6,6 +6,8 @@ Open **Score Explorer** in Toolbox or start the independent executable. Both ren
 
 ## Choose your data
 
+**Library & settings → Performance calculator** shows Lazer 2026 for new libraries. If your shared history still uses rosu-pp, choose **Use Lazer 2026** to switch. Opening the library leaves that choice alone. The switch keeps your scores. PP and stars can disappear until the exact map is installed and a matching result is available. Score Explorer no longer offers a switch back. Play details still identify the calculator that supplied a saved result.
+
 With **Lazer 2026** selected, Toolbox recalculates PP and stars in the background after a calculator update. It needs the exact installed map revision. The calculator supports fixed custom speed changes and standard maps played as taiko, catch or mania. The **if FC** estimate repairs misses and restores combo while keeping lower judgements. In catch it restores missed fruit and droplets but keeps missed tiny droplets, which affect accuracy without breaking combo. See [how the calculator chooses a ruleset](score-explorer-backend.md#lazer-calculator).
 
 - **Try sample** uses fictional scores. Browser previews use this path.
@@ -59,6 +61,8 @@ Try `ar>10 stars>5`. Approach rate uses the play’s mods and clock speed. AR9 w
 
 Choose Cards or Table and open a play. The popup contains the cover, difficulty, judgments, PP, FC estimate, retry and available replay actions, and the attempt comparison. Go to another play using the controls at the top or select an earlier attempt in the history. The comparison can include a play outside the current filters. Escape or Close returns focus to the opener without rearranging the page.
 
+Choose **Copy score link** to copy the official osu! address for an imported play. This works offline and needs no API connection. It prefers a unified score ID and falls back to a ruleset-specific legacy ID. Local-only scores can lack either ID. Copying the address does not check whether the online score or replay is still available. If clipboard access fails, the dialog shows the link for manual copying.
+
 Use the selector beside the page numbers to adjust the page size. Explore starts at **36**. Choose 12, 24, 36, 48, 72 or 96. The choice persists locally across Cards and Table. The offline sample has 73 matching one-miss plays so you can test a partial last page.
 
 **Progression** plots filtered monthly or yearly averages and retains the period table. Save searches, copy a page or export filtered results as CSV. Missing media leaves the play available.
@@ -78,6 +82,8 @@ The map groups by mode and the first available gameplay tag. Secondary tags rema
 ## Explore gameplay tags
 
 Open **Gameplay tags** above the imported score results. Select a player and mode. **Analyze local maps** checks all four modes and saves results for every player. Turn off **Include estimates** to see only community labels. Select a circle to explore related tags, then **Filter scores** to browse the plays with the center tag. [How counts, sources and estimates work](gameplay-tags.md).
+
+The [untagged map breakdown](gameplay-tags.md#check-which-maps-lack-labels) shows played star ranges and reasons for missing labels in the selected mode. Choose **Analyze local maps** to distinguish unavailable files from maps the model checked but could not label.
 
 ## Filter by collection
 

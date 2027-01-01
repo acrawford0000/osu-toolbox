@@ -28,7 +28,7 @@ enum Operator {
     Different,
 }
 
-/// One condition on the calculated stars or effective difficulty of a recording.
+/// One condition on stars or difficulty, using the search surface's own values.
 /// Missing values never satisfy a comparison, even for inequality.
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
@@ -39,15 +39,15 @@ pub struct ReplayComparison {
 }
 
 impl ReplayComparison {
-    pub(super) fn valid(&self) -> bool {
+    pub(crate) fn valid(&self) -> bool {
         self.value.is_finite() && self.value >= 0.
     }
 
-    pub(super) fn needs_rating(&self) -> bool {
+    pub(crate) fn needs_rating(&self) -> bool {
         self.field == Field::Stars
     }
 
-    pub(super) fn matches(&self, stars: Option<f64>, stats: Option<PlayedDifficulty>) -> bool {
+    pub(crate) fn matches(&self, stars: Option<f64>, stats: Option<PlayedDifficulty>) -> bool {
         let actual = match self.field {
             Field::Stars => stars,
             Field::Ar => stats.map(|s| s.ar),

@@ -192,6 +192,7 @@ fn main() -> tauri::Result<()> {
                 score_bridge::managed::music_refresh_collections,
                 score_bridge::managed::score_track,
                 score_bridge::managed::score_replays,
+                score_bridge::managed::score_link,
                 score_bridge::managed::score_online_replay,
                 score_bridge::managed::score_export_replay
             ],

@@ -754,6 +754,70 @@ fn rebuild_links(path: &Path) -> Result<(), String> {
     rebuild_links_in(&tx)?;
     tx.commit().map_err(|e| e.to_string())
 }
+fn duplicate_identity(s: &Score) -> Option<String> {
+    let time = date_ms(s)?;
+    if s.map_hash.is_empty() {
+        return None;
+    }
+    let owner = if let Some(id) = s.player_id.filter(|id| *id > 1) {
+        format!("id:{id}")
+    } else {
+        let name = s.player.to_lowercase();
+        if matches!(name.as_str(), "guest" | "unknown player" | "") {
+            return None;
+        }
+        format!("name:{name}")
+    };
+    Some(
+        serde_json::json!([
+            owner,
+            s.mode,
+            s.map_hash,
+            time,
+            s.gameplay_lazer,
+            s.raw_score,
+            s.combo,
+            s.n300,
+            s.n100,
+            s.n50,
+            s.n_geki,
+            s.n_katu,
+            s.misses,
+            s.mods,
+            s.mods_json
+        ])
+        .to_string(),
+    )
+}
+
+pub(super) fn linked_play(primary: &Score, alias: &Score) -> bool {
+    if alias.source != "lazer"
+        || alias.id == primary.id
+        || primary
+            .player_id
+            .zip(alias.player_id)
+            .is_some_and(|(a, b)| a > 1 && b > 1 && a != b)
+        || primary
+            .legacy_online_id
+            .as_ref()
+            .zip(alias.legacy_online_id.as_ref())
+            .is_some_and(|(a, b)| a != b)
+    {
+        return false;
+    }
+    if primary.source == "stable" {
+        return date_ms(primary).is_some()
+            && same_play(primary, alias)
+            && (primary.player.eq_ignore_ascii_case(&alias.player)
+                || primary.legacy_online_id.as_ref().is_some_and(|number| {
+                    primary.legacy_online_id == alias.legacy_online_id
+                        && crate::links::score_url(number, primary.mode, true).is_ok()
+                }));
+    }
+    primary.source == "lazer"
+        && duplicate_identity(primary).is_some_and(|key| duplicate_identity(alias) == Some(key))
+}
+
 pub(crate) fn rebuild_links_in(tx: &rusqlite::Transaction<'_>) -> Result<(), String> {
     library::check_size(tx)?;
     let c = tx;
@@ -842,38 +906,9 @@ pub(crate) fn rebuild_links_in(tx: &rusqlite::Transaction<'_>) -> Result<(), Str
     lazer.sort_by_key(|s| (!existing.contains_key(&s.id), &s.id));
     let mut plays = HashMap::<String, String>::new();
     for s in lazer {
-        if date_ms(s).is_none() || s.map_hash.is_empty() {
+        let Some(identity) = duplicate_identity(s) else {
             continue;
-        }
-        let owner = if let Some(id) = s.player_id.filter(|id| *id > 1) {
-            format!("id:{id}")
-        } else {
-            if matches!(
-                s.player.to_lowercase().as_str(),
-                "guest" | "unknown player" | ""
-            ) {
-                continue;
-            }
-            format!("name:{}", s.player.to_lowercase())
         };
-        let identity = serde_json::to_string(&serde_json::json!([
-            owner,
-            s.mode,
-            s.map_hash,
-            date_ms(s),
-            s.gameplay_lazer,
-            s.raw_score,
-            s.combo,
-            s.n300,
-            s.n100,
-            s.n50,
-            s.n_geki,
-            s.n_katu,
-            s.misses,
-            s.mods,
-            s.mods_json
-        ]))
-        .map_err(|e| e.to_string())?;
         let canonical = existing.get(&s.id).unwrap_or(&s.id);
         if let Some(first) = plays.get(&identity) {
             if s.id != *first {

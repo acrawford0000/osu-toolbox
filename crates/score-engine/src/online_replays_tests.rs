@@ -372,6 +372,75 @@ fn rate_limits_and_temporary_errors_never_cache_replays_as_missing() {
 }
 
 #[test]
+fn score_link_prefers_a_matching_unified_id_and_rejects_stale_aliases() {
+    let (_root, path, _, mut primary) = fixture();
+    let db = library::db(&path).unwrap();
+    let store = |play: &Score| {
+        db.execute(
+            "INSERT OR REPLACE INTO scores(id,data) VALUES(?1,?2)",
+            params![play.id, serde_json::to_string(play).unwrap()],
+        )
+        .unwrap();
+    };
+    let mut alias = primary.clone();
+    alias.id = "lazer:alias".into();
+    alias.source = "lazer".into();
+    alias.date = "2017-01-01T00:00:00.000+00:00".into();
+    alias.solo_online_id = Some("900".into());
+    store(&alias);
+    db.execute(
+        "INSERT INTO score_links VALUES(?1,?2)",
+        params![alias.id, primary.id],
+    )
+    .unwrap();
+    let legacy = "https://osu.ppy.sh/scores/osu/7";
+    assert_eq!(
+        preferred_score_url(&path, &primary.id).unwrap(),
+        "https://osu.ppy.sh/scores/900"
+    );
+    alias.solo_online_id = Some("+900".into());
+    store(&alias);
+    assert_eq!(preferred_score_url(&path, &primary.id).unwrap(), legacy);
+    alias.solo_online_id = Some("900".into());
+    alias.legacy_online_id = Some("8".into());
+    store(&alias);
+    assert_eq!(preferred_score_url(&path, &primary.id).unwrap(), legacy);
+    alias.legacy_online_id = None;
+    for index in 0..65 {
+        alias.id = format!("lazer:copy-{index}");
+        store(&alias);
+        db.execute(
+            "INSERT INTO score_links VALUES(?1,?2)",
+            params![alias.id, primary.id],
+        )
+        .unwrap();
+    }
+    assert_eq!(preferred_score_url(&path, &primary.id).unwrap(), legacy);
+    db.execute(
+        "DELETE FROM score_links WHERE alias_id LIKE 'lazer:copy-%'",
+        [],
+    )
+    .unwrap();
+    alias.id = "lazer:alias".into();
+    alias.combo -= 1;
+    store(&alias);
+    assert_eq!(preferred_score_url(&path, &primary.id).unwrap(), legacy);
+    primary.legacy_online_id = None;
+    store(&primary);
+    assert!(preferred_score_url(&path, &primary.id).is_err());
+    primary.map_hash.clear();
+    primary.solo_online_id = Some("901".into());
+    store(&primary);
+    assert_eq!(
+        preferred_score_url(&path, &primary.id).unwrap(),
+        "https://osu.ppy.sh/scores/901"
+    );
+    db.execute("DELETE FROM scores WHERE id=?1", [&primary.id])
+        .unwrap();
+    assert!(preferred_score_url(&path, &primary.id).is_err());
+}
+
+#[test]
 fn merged_stable_score_can_download_through_its_lazer_online_id_after_legacy_not_found() {
     let (root, path, output, s) = fixture();
     let mut alias = s.clone();

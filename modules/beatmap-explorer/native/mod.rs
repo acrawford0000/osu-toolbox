@@ -448,6 +448,7 @@ impl Library {
                 search: r.search.clone(),
                 installation: installation.clone(),
                 collection: self.collections.get(collection).ok_or(EXPIRED)?.clone(),
+                ..AtlasFilter::default()
             };
             let masks = if self.atlas.points.is_empty()
                 || (r.search.is_empty() && source == 0 && collection == 0)

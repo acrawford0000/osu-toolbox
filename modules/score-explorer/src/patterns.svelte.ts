@@ -8,7 +8,7 @@ export class GameplayTags {
   player = $state('');
   mode = $state('');
   summary = $state.raw<ReturnType<ScoreStore['patternSummary']>>();
-  report = $state.raw<Omit<PatternTags, 'items'>>();
+  report = $state.raw<Omit<PatternTags, 'items' | 'gaps'>>();
   analyzing = $state(false);
   stopping = $state(false);
   processed = $state(0);
@@ -67,15 +67,18 @@ export class GameplayTags {
     this.stopped = false;
     this.processed = this.total = 0;
     try {
-      const { items, ...report } = await this.desktop.patterns(analyze, (processed, total) => {
-        this.processed = processed;
-        this.total = total;
-      });
+      const { items, gaps, ...report } = await this.desktop.patterns(
+        analyze,
+        (processed, total) => {
+          this.processed = processed;
+          this.total = total;
+        },
+      );
       if (report.cancelled || this.disposed) {
         this.stopped = report.cancelled;
         return false;
       }
-      await this.client.request('setPatterns', items);
+      await this.client.request('setPatterns', items, gaps);
       this.report = report;
       return true;
     } catch {

@@ -37,6 +37,23 @@ pub struct PatternTag {
     pub tags: Vec<String>,
 }
 
+/// Why a played revision has no applicable gameplay labels.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum PatternGap {
+    /// Cache lookup found no current result. No file check was requested.
+    #[default]
+    Pending,
+    /// No approved copy supplied the exact revision during this analysis.
+    Unavailable,
+    /// Verified bytes were declined by the parser or feature extractor.
+    Unsupported,
+    /// A current estimate exists but has no confident labels.
+    LowConfidence,
+    /// All plays were conversions from another native ruleset.
+    Converted,
+}
+
 /// One bounded result across the distinct revisions in an imported history.
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -47,6 +64,8 @@ pub struct PatternTags {
     pub community_version: String,
     /// Only revisions with labels, sorted by MD5.
     pub items: Vec<PatternTag>,
+    /// Untagged MD5, known native mode and reason. Unresolved SHA IDs stay in the worker.
+    pub gaps: Vec<(String, Option<u8>, PatternGap)>,
     /// Distinct played revisions including unresolved lazer SHA-256 identifiers.
     pub total: u32,
     /// Unresolved revisions. In a cache-only query this includes maps awaiting analysis.
@@ -70,6 +89,8 @@ struct Revision {
     community: Option<(i64, Vec<String>)>,
     estimate: Option<Vec<String>>,
     changed: Option<PatternSource>,
+    // Read failures belong to this analysis only. A later run may find another copy.
+    gap: PatternGap,
 }
 
 type Revisions = BTreeMap<String, Revision>;
@@ -98,11 +119,15 @@ impl Revision {
             if let Some(mode @ 0..=3) = osu_patterns::mode(bytes) {
                 self.native = Some(mode);
                 self.changed = Some(PatternSource::Community);
+            } else {
+                self.gap = PatternGap::Unsupported;
             }
         } else if let Some((mode @ 0..=3, tags)) = osu_patterns::predict(bytes) {
             self.native = Some(mode);
             self.estimate = Some(tags);
             self.changed = Some(PatternSource::Estimated);
+        } else {
+            self.gap = PatternGap::Unsupported;
         }
     }
 }
@@ -210,6 +235,7 @@ impl PatternTags {
             version: osu_patterns::VERSION,
             community_version: community::DATE.to_owned(),
             items: Vec::new(),
+            gaps: Vec::new(),
             total: u32::try_from(count).map_err(|_| Error::Unmanaged)?,
             missing: u32::try_from(unresolved).map_err(|_| Error::Unmanaged)?,
             abstained: 0,
@@ -220,7 +246,12 @@ impl PatternTags {
     }
 
     fn finish(mut self, revisions: Revisions) -> Result<Self, Error> {
-        let mut budget = 32_usize << 20;
+        // Each gap tuple fits in 64 bytes. Reserve that per MD5 first, then
+        // charge the additional tag payload only for revisions with labels.
+        let limit = || Error::Operation("Gameplay tags exceed the response limit".into());
+        let mut budget = (32_usize << 20)
+            .checked_sub(revisions.len().saturating_mul(64))
+            .ok_or_else(limit)?;
         let mut latest = community::UPDATED;
         for (revision, record) in revisions {
             if let Some((updated, _)) = &record.community {
@@ -228,10 +259,13 @@ impl PatternTags {
             }
             if record.converted() {
                 self.converted += 1;
+                self.gaps
+                    .push((revision, record.native, PatternGap::Converted));
                 continue;
             }
             let Some(mode) = record.native else {
                 self.missing += 1;
+                self.gaps.push((revision, None, record.gap));
                 continue;
             };
             let (source, tags) = match (record.community, record.estimate) {
@@ -242,20 +276,21 @@ impl PatternTags {
                     }
                     if tags.is_empty() {
                         self.abstained += 1;
+                        self.gaps
+                            .push((revision, Some(mode), PatternGap::LowConfidence));
                         continue;
                     }
                     (PatternSource::Estimated, tags)
                 }
                 (_, None) => {
                     self.missing += 1;
+                    self.gaps.push((revision, Some(mode), record.gap));
                     continue;
                 }
             };
             // Names come from a finite ASCII vocabulary with no JSON escapes.
-            let cost = 128 + tags.iter().map(|tag| tag.len() + 3).sum::<usize>();
-            budget = budget.checked_sub(cost).ok_or_else(|| {
-                Error::Operation("Gameplay tags exceed the response limit".into())
-            })?;
+            let cost = 64 + tags.iter().map(|tag| tag.len() + 3).sum::<usize>();
+            budget = budget.checked_sub(cost).ok_or_else(limit)?;
             self.items.push(PatternTag {
                 revision,
                 mode,
@@ -339,7 +374,11 @@ impl Profile {
         let mut pending: Vec<_> = revisions
             .iter_mut()
             .filter(|(_, entry)| entry.needs_file())
-            .map(|(hash, entry)| (hash.as_str(), entry))
+            .map(|(hash, entry)| {
+                // Also covers installations with no readable roots.
+                entry.gap = PatternGap::Unavailable;
+                (hash.as_str(), entry)
+            })
             .collect();
         let mut done = total - pending.len();
         if progress(done, total) {
