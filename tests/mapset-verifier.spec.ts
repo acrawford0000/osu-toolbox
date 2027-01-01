@@ -115,6 +115,14 @@ test('saved sets, severity totals, hidden results, safe editor jumps and incompl
         size: 10432,
         available: true,
         detail: 'MP4 · 1280 × 720 · no audio track',
+        video: {
+          video_tracks: 2,
+          audio_tracks: 0,
+          tracks: [
+            { dimensions: [1280, 720], duration_ms: 61425, sample_entry: 'avc1' },
+            { dimensions: [640, 360], duration_ms: null, sample_entry: null },
+          ],
+        },
         references: { maps: [], shared: true },
       },
     ],
@@ -223,7 +231,12 @@ test('saved sets, severity totals, hidden results, safe editor jumps and incompl
   await page.getByLabel('File type').selectOption('Video');
   const source = page.getByLabel('Referenced by', { exact: true });
   await source.selectOption('shared');
+  await search.fill('AVC1');
   await button(page, 'Inspect story.mp4').click();
+  await expect(page.getByText('Video 1 · First sample entry')).toBeVisible();
+  await expect(page.getByText('61.425 s')).toBeVisible();
+  await expect(page.getByText('640 × 360 px')).toBeVisible();
+  await expect(page.getByText('Video 2 · Media duration')).toHaveCount(0);
   await expect(page.getByText('Referenced by the shared storyboard.')).toBeVisible();
   await expect(page.getByText('no audio track', { exact: true })).toBeVisible();
   await button(page, 'Clear file filters').click();

@@ -56,8 +56,34 @@ export function matchFiles(
             : !!row.file.detail)) &&
       (!term ||
         row.file.name.toLowerCase().includes(term) ||
-        row.file.detail?.toLowerCase().includes(term)),
+        row.file.detail?.toLowerCase().includes(term) ||
+        row.file.video?.tracks.some(
+          (track) =>
+            track.sample_entry?.toLowerCase().includes(term) ||
+            track.dimensions?.join(' × ').includes(term),
+        )),
   );
+}
+
+function trackFacts(video: NonNullable<FileInfo['video']>) {
+  const total = video.video_tracks + video.audio_tracks;
+  const facts: [string, string][] = [
+    ['Video tracks', String(video.video_tracks)],
+    ['Audio tracks', String(video.audio_tracks)],
+  ];
+  if (video.tracks.length < total)
+    facts.push(['Track details', 'First ' + video.tracks.length + ' of ' + total]);
+  let image = 0,
+    sound = 0;
+  for (const track of video.tracks) {
+    const name = track.dimensions ? 'Video ' + ++image : 'Audio ' + ++sound;
+    if (track.dimensions && video.video_tracks > 1)
+      facts.push([name + ' · Dimensions', track.dimensions.join(' × ') + ' px']);
+    if (track.duration_ms !== null)
+      facts.push([name + ' · Media duration', (track.duration_ms / 1000).toFixed(3) + ' s']);
+    if (track.sample_entry) facts.push([name + ' · First sample entry', track.sample_entry]);
+  }
+  return facts;
 }
 
 export function mediaFacts(file: FileInfo) {
@@ -73,14 +99,15 @@ export function mediaFacts(file: FileInfo) {
     while (b) [a, b] = [b, a % b];
     return [
       [format === 'MP4' ? 'Container' : 'Role', format],
-      ['Dimensions', property + ' px'],
-      ...(w && h
+      ...((file.video?.video_tracks ?? 1) > 1 ? [] : [['Dimensions', property + ' px']]),
+      ...(w && h && (file.video?.video_tracks ?? 1) === 1
         ? [
             ['Aspect ratio', w / a + ':' + h / a],
             ['Pixels', (w * h).toLocaleString()],
           ]
         : []),
       ...(rate ? [['Sound', rate]] : []),
+      ...(file.video ? trackFacts(file.video) : []),
     ];
   }
   if (format && property && rate && audio) {

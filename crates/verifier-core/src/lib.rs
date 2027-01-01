@@ -56,6 +56,7 @@ struct Output {
     references: BTreeMap<String, References>,
     references_complete: bool,
     spectra: BTreeMap<String, general::Spectrum>,
+    videos: BTreeMap<String, general::Video>,
     stars: BTreeMap<usize, f64>,
     issues: Vec<Issue>,
     states: BTreeMap<(&'static str, Option<usize>), Option<String>>,
@@ -272,6 +273,8 @@ struct Resource {
     references: Option<References>,
     #[serde(skip_serializing_if = "Option::is_none")]
     spectrum: Option<general::Spectrum>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    video: Option<general::Video>,
 }
 /// One immutable result for all three views. Each status belongs to one check and scope.
 #[derive(Serialize)]
@@ -293,6 +296,7 @@ impl Report {
         for file in &mut self.files {
             file.references = None;
             file.spectrum = None;
+            file.video = None;
         }
     }
 
@@ -551,6 +555,7 @@ pub fn verify_with_ratings(
                 detail: out.media.remove(&a.name),
                 references: out.references.remove(&a.name),
                 spectrum: out.spectra.remove(&a.name),
+                video: out.videos.remove(&a.name),
                 available: a.bytes.is_some(),
             })
             .collect(),
