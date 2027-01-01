@@ -53,7 +53,7 @@ fn load(d: &Draft<'_>, p: Project) {
 
 struct Preview {
     project: Project,
-    timeline: Timeline,
+    timeline: Arc<Timeline>,
 }
 
 impl Preview {
@@ -118,10 +118,11 @@ fn read(path: &Path) -> Result<Project, String> {
 const OUTPUT: &str = "Choose a new name in a writable folder outside osu! and Toolbox.";
 
 fn save(mut path: PathBuf, extension: &str, data: &[u8]) -> Result<(), &'static str> {
-    let invalid = if extension == "json" {
-        "Choose a valid new filename ending in .json."
-    } else {
-        "Choose a valid new filename ending in .zip."
+    let invalid = match extension {
+        "json" => "Choose a valid new filename ending in .json.",
+        "srt" => "Choose a valid new filename ending in .srt.",
+        "zip" => "Choose a valid new filename ending in .zip.",
+        _ => return Err("Unsupported output format."),
     };
     if path.extension().is_none() {
         path.set_extension(extension);
@@ -151,12 +152,12 @@ fn save(mut path: PathBuf, extension: &str, data: &[u8]) -> Result<(), &'static 
         return Err(invalid);
     }
     let parent = path.parent().ok_or(OUTPUT)?;
-    crate::destination::validate(parent)?;
+    let guard = crate::destination::Guard::new(parent)?;
     let mut tmp = tempfile::NamedTempFile::new_in(parent).map_err(|_| OUTPUT)?;
     tmp.write_all(data)
         .and_then(|()| tmp.as_file().sync_all())
         .map_err(|_| OUTPUT)?;
-    crate::destination::validate(parent)?;
+    guard.check(parent)?;
     tmp.persist_noclobber(&path).map_err(|err| {
         if err.error.kind() == std::io::ErrorKind::AlreadyExists {
             "File already exists. Choose a new name."
@@ -201,6 +202,103 @@ fn save_as(title: &str, ext: &str, data: &[u8]) -> Result<Outcome, String> {
 }
 
 const CANCELLED: &str = "Export cancelled.";
+
+fn subtitle_preview(d: &Draft<'_>, timeline: &Timeline) -> Option<lyrics::SubtitleShift> {
+    d.set_status(Default::default());
+    let range =
+        timeline.subtitle_shift(d.get_first_cue(), d.get_last_cue(), d.get_shift().as_str());
+    d.set_range_valid(range.is_ok());
+    match range {
+        Ok(range) => {
+            d.set_range_message(range.preview(&timeline.cues).into());
+            Some(range)
+        }
+        Err(error) => {
+            d.set_range_message(error.into());
+            None
+        }
+    }
+}
+
+fn prepare_subtitles(
+    d: &Draft<'_>,
+    timeline: &Timeline,
+    saving: bool,
+) -> Option<lyrics::SubtitleShift> {
+    if d.get_busy() || d.get_confirm() || d.get_srt_open() != saving {
+        return None;
+    }
+    if !saving {
+        d.set_playing(false);
+        let choices = timeline
+            .cues
+            .iter()
+            .enumerate()
+            .map(|(index, cue)| {
+                slint::SharedString::from(format!("{} · {}", index + 1, lyrics::clock(cue.start)))
+            })
+            .collect::<Vec<_>>();
+        d.set_cue_numbers(Rc::new(slint::VecModel::from(choices)).into());
+        d.set_first_cue(0);
+        d.set_last_cue(timeline.cues.len() as i32 - 1);
+        d.set_shift("0".into());
+    }
+    let range = subtitle_preview(d, timeline)?;
+    d.set_busy(true);
+    d.set_srt_checking(!saving);
+    d.set_srt_open(true);
+    d.set_status(
+        if saving {
+            "Saving SRT…"
+        } else {
+            "Checking subtitles…"
+        }
+        .into(),
+    );
+    Some(range)
+}
+
+fn finish_subtitles(d: &Draft<'_>, result: Result<Option<Outcome>, String>) {
+    let checking = d.get_srt_checking();
+    d.set_srt_checking(false);
+    d.set_busy(false);
+    match result {
+        Ok(None) => {
+            d.set_status(Default::default());
+        }
+        Ok(Some(Outcome::Saved)) => {
+            d.set_status("SRT saved.".into());
+            d.set_srt_open(false);
+        }
+        Ok(Some(_)) => d.set_status("Save cancelled.".into()),
+        Err(message) => {
+            if checking {
+                d.set_srt_open(false);
+            }
+            d.set_status(message.into());
+        }
+    }
+}
+
+fn subtitles(ui: &Toolbox, timeline: &Arc<Timeline>, saving: bool) {
+    let Some(range) = prepare_subtitles(&ui.global(), timeline, saving) else {
+        return;
+    };
+    let weak = ui.as_weak();
+    let timeline = Arc::clone(timeline);
+    std::thread::spawn(move || {
+        // SRT timestamps have fixed width. Preflight once on open, then only
+        // recheck the selected boundaries while typing. Validate again on save.
+        let result = export::subtitles(&timeline.cues, &range).and_then(|bytes| {
+            if saving {
+                save_as("Save corrected subtitles", "srt", &bytes).map(Some)
+            } else {
+                Ok(None)
+            }
+        });
+        let _ = weak.upgrade_in_event_loop(move |ui| finish_subtitles(&ui.global(), result));
+    });
+}
 
 // The busy guard serializes exports. This flag carries no other data.
 fn check_render(cancelled: &AtomicBool) -> Result<(), String> {
@@ -330,11 +428,31 @@ pub(crate) fn connect(ui: &Toolbox) -> Timer {
                     }))
                     .collect();
                 d.set_choices(Rc::new(slint::VecModel::from(choices)).into());
-                let next = Preview { project, timeline };
+                let next = Preview {
+                    project,
+                    timeline: Arc::new(timeline),
+                };
                 next.show(&d, 0);
                 *current = Some(next);
             }
             Err(msg) => d.set_message(msg.into()),
+        }
+    });
+    let weak = ui.as_weak();
+    let state = preview.clone();
+    d.on_srt(move |saving| {
+        if let (Some(ui), Some(p)) = (weak.upgrade(), state.borrow().as_ref()) {
+            subtitles(&ui, &p.timeline, saving);
+        }
+    });
+    let weak = ui.as_weak();
+    let state = preview.clone();
+    d.on_range_changed(move || {
+        if let (Some(ui), Some(p)) = (weak.upgrade(), state.borrow().as_ref()) {
+            let d = ui.global::<Draft>();
+            if d.get_srt_open() && !d.get_busy() {
+                subtitle_preview(&d, &p.timeline);
+            }
         }
     });
     let weak = ui.as_weak();
@@ -402,7 +520,7 @@ pub(crate) fn connect(ui: &Toolbox) -> Timer {
             }
             return;
         }
-        if d.get_busy() || d.get_confirm() {
+        if d.get_busy() || d.get_confirm() || d.get_srt_open() {
             return;
         }
         d.set_playing(false);
@@ -464,6 +582,114 @@ pub(crate) fn connect(ui: &Toolbox) -> Timer {
 mod tests {
     use super::*;
     use std::{error::Error, fs};
+
+    #[test]
+    fn subtitle_retry_preserves_edits_and_position() -> Result<(), Box<dyn Error>> {
+        use slint::platform::{
+            self,
+            software_renderer::{MinimalSoftwareWindow, RepaintBufferType},
+        };
+        struct Headless;
+        impl platform::Platform for Headless {
+            fn create_window_adapter(
+                &self,
+            ) -> Result<Rc<dyn platform::WindowAdapter>, slint::PlatformError> {
+                Ok(MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer))
+            }
+        }
+        platform::set_platform(Box::new(Headless))?;
+        let ui = Toolbox::new()?;
+        ui.set_route("lyric-storyboard".into());
+        ui.show()?;
+        let _timer = connect(&ui);
+        let d = ui.global::<Draft>();
+        d.set_source("[00:01]First\n[00:02]Last".into());
+        d.set_offset("150".into());
+        d.invoke_edit();
+        d.invoke_seek(1400);
+        d.set_playing(true);
+        let draft = snapshot(&d);
+        let timeline = lyrics::parse(&draft)?;
+        assert!(prepare_subtitles(&d, &timeline, false).is_some());
+        assert!(d.get_srt_open() && d.get_srt_checking() && ui.get_history_blocked());
+        assert!(!d.get_playing());
+        finish_subtitles(&d, Err("Too large.".into()));
+        assert!(!ui.get_history_blocked() && !d.get_srt_open());
+        assert!(prepare_subtitles(&d, &timeline, false).is_some());
+        finish_subtitles(&d, Ok(None));
+        assert!(ui.get_history_blocked());
+        assert_eq!((d.get_first_cue(), d.get_last_cue()), (0, 1));
+        d.set_first_cue(1);
+        d.set_shift("-1".into());
+        d.invoke_range_changed();
+        assert!(!d.get_range_valid());
+        assert!(prepare_subtitles(&d, &timeline, true).is_none());
+        d.set_shift("100".into());
+        d.invoke_range_changed();
+        assert!(d.get_range_valid() && d.get_range_message().contains("00:02.250"));
+        for result in [
+            Ok(Some(Outcome::Cancelled)),
+            Err(OUTPUT.into()),
+            Ok(Some(Outcome::Saved)),
+        ] {
+            assert!(prepare_subtitles(&d, &timeline, true).is_some());
+            assert!(prepare_subtitles(&d, &timeline, true).is_none());
+            finish_subtitles(&d, result);
+            assert_eq!(snapshot(&d), draft);
+            assert_eq!(d.get_time(), 1400);
+            assert!(d.get_dirty());
+            assert_eq!(d.get_shift(), "100");
+            assert_eq!(d.get_first_cue(), 1);
+        }
+        assert!(!ui.get_history_blocked() && !d.get_srt_open());
+        assert_eq!(d.get_status(), "SRT saved.");
+        assert!(prepare_subtitles(&d, &timeline, false).is_some());
+        assert_eq!(d.get_shift(), "0");
+        assert_eq!(d.get_first_cue(), 0);
+        platform::update_timers_and_animations();
+        crate::smoke::key(&ui, platform::Key::Escape.into());
+        assert!(d.get_srt_open());
+        finish_subtitles(&d, Ok(None));
+        platform::update_timers_and_animations();
+        crate::smoke::key(&ui, platform::Key::Escape.into());
+        assert!(!d.get_srt_open());
+        ui.set_route("".into());
+        ui.set_route("lyric-storyboard".into());
+        assert_eq!(snapshot(&d), draft);
+        assert_eq!(d.get_time(), 1400);
+        ui.hide()?;
+        Ok(())
+    }
+
+    #[test]
+    fn corrected_subtitles_reopen_once_and_never_replace_files() -> Result<(), Box<dyn Error>> {
+        let project = Project {
+            source: "[offset:100]\n[00:01.10][00:05.10]Lift 2\n[00:02.10]\n[00:03.10]Hall 東"
+                .into(),
+            offset: "+250".into(),
+            ..Project::default()
+        };
+        let t = lyrics::parse(&project)?;
+        assert!(t.subtitle_shift(0, 0, "1001").is_err());
+        let bytes = export::subtitles(&t.cues, &t.subtitle_shift(0, 0, "+1000")?)?;
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("corrected.srt");
+        assert!(save(path.with_extension("txt"), "srt", &bytes).is_err());
+        save(path.with_extension(""), "srt", &bytes)?;
+        assert!(save(path.clone(), "srt", b"replacement").is_err());
+        let copy = read(&path)?;
+        assert_eq!(copy.offset, "0");
+        assert_eq!(
+            copy.source,
+            "1\r\n00:00:02,250 --> 00:00:03,250\r\nLift 2\r\n\r\n2\r\n00:00:03,250 --> 00:00:05,250\r\nHall 東\r\n\r\n3\r\n00:00:05,250 --> 00:00:08,250\r\nLift 2\r\n\r\n"
+        );
+        assert_eq!(lyrics::parse(&copy)?.cues[0].start, 2250);
+        assert_eq!(t.cues[0].start, 1250);
+        fs::write(dir.path().join("osu!.db"), [])?;
+        assert!(save(dir.path().join("protected.srt"), "srt", &bytes).is_err());
+        assert_eq!(fs::read_dir(dir.path())?.count(), 2);
+        Ok(())
+    }
 
     #[test]
     fn clock_accepts_seconds_and_round_trips_preview_times() {

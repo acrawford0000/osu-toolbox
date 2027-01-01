@@ -48,7 +48,7 @@ import { Settings, Preferences } from "../../packages/ui/native/settings.slint";
 import { Layouts } from "../desktop/toolbox/native/layouts.slint";
 export { ThemeState, Preferences }
 import { Palette, Action, Copy, Heading, Note } from "../../packages/ui/native/controls.slint";
-import { Draft, Editor } from "../../modules/lyric-storyboard/native/editor.slint";
+import { Draft, Editor, SubtitleDialog } from "../../modules/lyric-storyboard/native/editor.slint";
 export { Draft, Palette }
 export component Toolbox inherits Window {
     no-frame: Player.matched-surface;
@@ -145,7 +145,7 @@ export component Toolbox inherits Window {
     private property <bool> music-expanded: MusicState.expanded;
     changed music-expanded => { if self.music-expanded && !root.launcher && root.height < 710px { MusicState.floating = true; } }
     in-out property <bool> drawer;
-    out property <bool> history-blocked: Draft.busy || Draft.confirm || root.about || ThemeState.open || Player.matched-surface;
+    out property <bool> history-blocked: Draft.busy || Draft.confirm || Draft.srt-open || root.about || ThemeState.open || Player.matched-surface;
     callback checkpoint();
     callback observe-page();
     // Worker-driven transitions can finish after the original input event.
@@ -180,6 +180,7 @@ export component Toolbox inherits Window {
         if !root.wide && root.show-navigation { header.focus(); }
     }
     function navigate(key: string) {
+        if Draft.srt-open { return; }
         if (Draft.busy || Draft.confirm) && (key == "home" || key == "return") { return; }
         root.drawer = false;
         if key == "audio" {
@@ -222,7 +223,7 @@ export component Toolbox inherits Window {
         show-home: !root.standalone && (root.route != "" || root.settings-open);
         home-enabled: !Draft.busy && !Draft.confirm;
         settings-open: root.settings-open;
-        open-menu => { root.drawer = true; }
+        open-menu => { if !Draft.srt-open { root.drawer = true; } }
         go-home => { root.navigate("home"); }
         toggle-settings => { root.navigate("settings"); }
     }
@@ -414,4 +415,5 @@ export component Toolbox inherits Window {
         }
     }
     ThemeDialog { x: 0; y: 0; width: parent.width; height: parent.height; }
+    if Draft.srt-open: SubtitleDialog {}
 }

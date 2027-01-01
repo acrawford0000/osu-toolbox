@@ -20,7 +20,7 @@ fn unsigned(s: &str) -> &str {
     s.strip_prefix(['+', '-']).unwrap_or(s)
 }
 
-fn integer(s: &str, min: i32, max: i32, label: &str) -> Result<i32, String> {
+pub(super) fn integer(s: &str, min: i32, max: i32, label: &str) -> Result<i32, String> {
     let raw = trim(s);
     let digits_only = unsigned(raw);
     if s.encode_utf16().count() <= 32

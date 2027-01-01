@@ -19,6 +19,8 @@ The shift keeps cue lengths and gaps within the range. If a neighboring cue bloc
 
 The exported file contains numbered UTF-8 cues and preserves explicit gaps and line breaks. The editor rejects output over 128 KiB, unsupported control characters and literal `-->` in cue text so the copy can be reopened. Long lines repeated at many LRC timestamps can exceed this limit.
 
+In the **Slint editor**, use **Export SRT…** next to **Save project**. Each selector lists the cue number and adjusted start time. The editor checks the whole copy before opening the dialog. Cancel Save As or choose a different name after a failed save to retry with the same selection. Escape closes the export dialog. Reopening it selects every cue with a zero shift. Exporting pauses playback and leaves the playhead and unsaved project edits intact.
+
 ## Timing and limits
 
 - LRC accepts minute and second stamps with optional one to three fractional digits, repeated stamps, standard metadata and timed blanks to end a cue. The next timestamp ends the preceding line. The last unterminated cue uses 3,000 ms by default, adjustable from 1 to 60,000 ms. Word timing is unsupported.
@@ -33,5 +35,7 @@ The exported file contains numbered UTF-8 cues and preserves explicit gaps and l
 The user delegated selection. Option A ranked first for side-by-side editing. It incorporates direct jumps from second-ranked C. The inspector dialog in B would hide the preview during edits. See the [integration brief](briefs/lyric-storyboard.md). Compact windows stack the two panels.
 
 Run `pnpm test:affected --spec tests/lyric-storyboard.spec.ts` to test the Toolbox route. [Browser tests](../tests/lyric-storyboard.spec.ts) cover offline editing, replacement, keyboard seeking, project reopening, invalid inputs, storage failures and independently reading ZIP entries and PNG pixels. See the [Toolbox capture procedure](toolbox.md#preview-assets) for launcher assets.
+
+Run `cargo test --locked -p toolbox-slint --bin toolbox-slint subtitle` for Slint range checks, a headless editor and temporary-file round trips. The headless test simulates the results of Save As. Check the actual picker and keyboard focus separately in each desktop host.
 
 Run `cargo test --locked -p score-engine -p score-bridge --lib -- storyboard managed::skins::studio` to exercise the writer, ZIP reader, payload limits, folder exclusions and existing-file protection with synthetic data. Chromium tests simulate the native IPC responses for success, cancellation, write failure and retry. Before shipping, test actual Save As dialogs in WebView2, WKWebView and WebKitGTK, including cancellation and read-only destinations. Check the resulting storyboard in an authorized disposable mapset separately. Native client rendering and release registration remain unverified.

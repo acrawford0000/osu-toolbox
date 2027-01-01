@@ -32,6 +32,16 @@ export global Draft {
     in-out property <bool> rendering;
     in-out property <bool> confirm;
     in-out property <bool> replacing;
+    in-out property <bool> srt-open;
+    in-out property <bool> srt-checking;
+    in-out property <[string]> cue-numbers;
+    in-out property <int> first-cue;
+    in-out property <int> last-cue;
+    in-out property <string> shift;
+    in-out property <string> range-message;
+    in-out property <bool> range-valid;
+    callback srt(bool);
+    callback range-changed();
     callback edit();
     callback jump(int);
     callback seek(int);
@@ -108,8 +118,90 @@ component PreviewClock inherits VerticalLayout {
     if root.invalid: Note { text: "Use seconds or minutes:seconds, such as 1.25 or 0:01.250."; color: Palette.error; }
 }
 
+export component SubtitleDialog inherits Rectangle {
+    background: #0009;
+    TouchArea {}
+    init => { if Draft.busy { keys.focus(); } else { first.focus(); } }
+    private property <bool> saving: Draft.busy;
+    changed saving => {
+        if root.saving { keys.focus(); }
+        else if Draft.srt-open {
+            if Draft.status == "" { first.focus(); } else { save.focus(); }
+        }
+    }
+    function dismiss() {
+        if !Draft.busy {
+            Draft.status = "";
+            Draft.srt-open = false;
+        }
+    }
+    keys := FocusScope {
+        capture-key-pressed(e) => {
+            if Draft.busy { return accept; }
+            if e.text == Key.Escape { root.dismiss(); return accept; }
+            if e.text == Key.Tab || e.text == Key.Backtab {
+                let backwards = e.modifiers.shift || e.text == Key.Backtab;
+                if first.has-focus && backwards {
+                    if save.enabled { save.focus(); } else { cancel.focus(); }
+                    return accept;
+                }
+                if (save.focused || (cancel.focused && !save.enabled)) && !backwards {
+                    first.focus();
+                    return accept;
+                }
+            }
+            reject
+        }
+        Panel {
+            width: min(520px, parent.width - 32px);
+            height: body.preferred-height;
+            body := VerticalLayout {
+                padding: 20px; spacing: 10px;
+                Heading { text: "Export SRT"; }
+                Note { text: "Save all cues without changing the draft. Shift only the selected range, including both ends. Positive values move cues later."; }
+                GridLayout {
+                    spacing: 8px;
+                    Copy { row: 0; col: 0; text: "First cue"; }
+                    Copy { row: 0; col: 1; text: "Last cue"; }
+                    first := ComboBox {
+                        row: 1; col: 0; accessible-label: "First cue"; enabled: !Draft.busy;
+                        model: Draft.cue-numbers; current-index <=> Draft.first-cue;
+                        selected(_) => { Draft.range-changed(); }
+                    }
+                    last := ComboBox {
+                        row: 1; col: 1; accessible-label: "Last cue"; enabled: !Draft.busy;
+                        model: Draft.cue-numbers; current-index <=> Draft.last-cue;
+                        selected(_) => { Draft.range-changed(); }
+                    }
+                }
+                HorizontalLayout {
+                    spacing: 10px;
+                    Copy { text: "Shift (ms)"; vertical-alignment: center; }
+                    LineEdit {
+                        accessible-label: "Shift (ms)"; enabled: !Draft.busy;
+                        text <=> Draft.shift; edited(_) => { Draft.range-changed(); }
+                    }
+                }
+                Note { text: Draft.range-message; color: Draft.range-valid ? Palette.muted : Palette.error; }
+                if Draft.status != "": Note { text: Draft.status; }
+                HorizontalLayout {
+                    spacing: 12px; alignment: end;
+                    cancel := Action { label: "Cancel"; enabled: !Draft.busy; clicked => { root.dismiss(); } }
+                    save := Action {
+                        label: Draft.busy && !Draft.srt-checking ? "Saving SRT…" : "Save SRT"; primary: true;
+                        enabled: !Draft.busy && Draft.range-valid;
+                        clicked => { Draft.srt(true); }
+                    }
+                }
+            }
+        }
+    }
+}
+
 export component Editor inherits Rectangle {
     forward-focus: source;
+    private property <bool> exporting: Draft.srt-open;
+    changed exporting => { if !root.exporting { srt-button.focus(); } }
     private property <bool> stacked: self.width < 920px;
     ScrollView {
         content-width: self.visible-width;
@@ -120,12 +212,18 @@ export component Editor inherits Rectangle {
             GridLayout {
                 spacing: 8px;
                 Heading { row: 0; col: 0; text: "Lyrics to Storyboard Generator"; font-size: root.stacked ? 22px : 30px; }
-                HorizontalLayout {
+                GridLayout {
                     row: root.stacked ? 1 : 0; col: root.stacked ? 0 : 1;
-                    spacing: 8px; alignment: start;
-                    Action { label: "Open file"; enabled: !Draft.busy && !Draft.confirm; clicked => { Draft.file("open"); } }
-                    Action { label: "Save project"; enabled: !Draft.busy && !Draft.confirm && (Draft.dirty || Draft.source != ""); clicked => { Draft.file("project"); } }
+                    spacing: 8px; horizontal-stretch: 0;
+                    Action { row: 0; col: 0; label: "Open file"; enabled: !Draft.busy && !Draft.confirm; clicked => { Draft.file("open"); } }
+                    Action { row: 0; col: 1; label: "Save project"; enabled: !Draft.busy && !Draft.confirm && (Draft.dirty || Draft.source != ""); clicked => { Draft.file("project"); } }
+                    srt-button := Action {
+                        row: root.width < 540px ? 1 : 0; col: root.width < 540px ? 0 : 2;
+                        label: "Export SRT…"; enabled: !Draft.busy && !Draft.confirm && Draft.duration > 0;
+                        clicked => { Draft.srt(false); }
+                    }
                     Action {
+                        row: root.width < 540px ? 1 : 0; col: root.width < 540px ? 1 : 3;
                         label: Draft.rendering ? "Cancel export" : "Save ZIP";
                         primary: true;
                         enabled: Draft.rendering || (!Draft.busy && !Draft.confirm && Draft.duration > 0);
@@ -133,7 +231,7 @@ export component Editor inherits Rectangle {
                     }
                 }
             }
-            if Draft.status != "": Note { text: Draft.status; }
+            if Draft.status != "" && !Draft.srt-open: Note { text: Draft.status; }
             GridLayout {
                 spacing: 12px;
                 Panel {

@@ -125,7 +125,63 @@ pub struct Timeline {
     pub duration: i32,
 }
 
+/// Zero-based, inclusive indices into the adjusted preview. Never edit the draft.
+pub(crate) struct SubtitleShift {
+    pub first: usize,
+    pub last: usize,
+    pub delta: i32,
+}
+
+impl SubtitleShift {
+    pub fn preview(&self, cues: &[Cue]) -> String {
+        let start = cues[self.first].start;
+        let end = cues[self.last].end;
+        format!(
+            "Before   {} – {}\nAfter      {} – {}",
+            clock(start),
+            clock(end),
+            clock(start + self.delta),
+            clock(end + self.delta)
+        )
+    }
+}
+
 impl Timeline {
+    pub fn subtitle_shift(
+        &self,
+        first: i32,
+        last: i32,
+        shift: &str,
+    ) -> Result<SubtitleShift, String> {
+        if first < 0 || last < first || last as usize >= self.cues.len() {
+            return Err("Choose a first cue before or equal to the last cue.".into());
+        }
+        let (first, last) = (first as usize, last as usize);
+        let delta = timing::integer(shift, -600_000, 600_000, "Shift")?;
+        let previous = self.cues[..first].last().map_or(0, |c| c.end);
+        let next = self.cues.get(last + 1).map_or(14_400_000, |c| c.start);
+        let min = (previous - self.cues[first].start).max(-600_000);
+        let max = (next - self.cues[last].end).min(600_000);
+        if !(min..=max).contains(&delta) {
+            let reason = if delta < min && first == 0 {
+                "The first cue would start before zero.".into()
+            } else if delta > max && last + 1 == self.cues.len() {
+                "The last cue would end after four hours.".into()
+            } else {
+                format!(
+                    "The range would overlap cue {}.",
+                    if delta < min { first } else { last + 2 }
+                )
+            };
+            return Err(if min == max {
+                format!("{reason} Include adjacent cues or use 0 ms.")
+            } else {
+                format!("{reason} Use {min} to {max} ms.")
+            });
+        }
+        Ok(SubtitleShift { first, last, delta })
+    }
+
     pub fn current(&self, t: i32) -> Option<&Cue> {
         self.cues
             .get(self.cues.partition_point(|c| c.end <= t))

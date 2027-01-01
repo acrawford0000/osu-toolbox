@@ -2,7 +2,7 @@
 
 **Stage** Integration handoff · **Owner** lyric-storyboard · 2026-12-26
 
-**Next action** Exercise the native Save As dialogs for JSON, SRT and ZIP on each supported platform. Check cancellation, overwrite refusal, protected destinations and retry. The Slint editor still lacks corrected SRT export.
+**Next action** Exercise the native Save As dialogs for JSON, SRT and ZIP on each supported platform. Check cancellation, overwrite refusal, protected destinations and retry. In Slint verify keyboard navigation, dismissal and return focus in both host modes.
 
 ## User goal and scope
 
@@ -27,10 +27,13 @@ Edit supplied or original LRC/SRT offline, inspect silent playback, adjust style
 User approved the released Toolbox layout for Toolbox and standalone and waived the A/B/C pause. Preserve newer behavior, accessibility and offline use. The lyric-storyboard workstream owns the module. Parent owns the host, verification and sign-off.
 
 - Reuse Storyboard writer, file safeguards and the shared native controls.
+- Slint uses the adjusted timeline and shared subtitle writer for export-only shifts. The range is independent of preview jumps. Save As retains the range on retry and preserves the dirty draft on success. The native editor checks the destination identity before publishing JSON, ZIP and SRT.
 - Reopen v1 project, inspect cue sprites and verify cancellation. Check cancellation, restart and failure recovery.
 - [Workflow evidence](../slint-workflows.md) and [integration status, revisions and reviews](../slint-port.md). Native parity is pending.
 
 ### Compiled evidence
+
+- The Slint subtitle tests cover inclusive shifts, boundary contact, multiline text, expanded repeated stamps, protected folders and exact file reopening. A headless software window checks Escape during and after validation, simulated Save As outcomes, retained edits and the Home round trip. Slint previews covered the 480 × 420 minimum and wide toolbar. Real native picker behavior and assistive technology remain unverified.
 
 - Run hosts15, ff44def, Toolbox and standalone, WGPU and software. The callback checks passed with temporary data. Jumps reach 1400 and 3700 ms. ZIP cancellation keeps a playable draft. Invalid input stops playback.
 - Next release comparison against v0.10.1, a1b3b61. Cancel export and retry with the draft intact. Match storyboard.osb references to PNGs under sb/lyrics/ in the ZIP.

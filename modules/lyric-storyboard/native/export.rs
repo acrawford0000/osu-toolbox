@@ -7,6 +7,37 @@ use std::{collections::HashMap, fmt::Write, io::Cursor};
 const IMAGE_LIMIT: usize = 16 << 20;
 const RENDER_ERROR: &str = "Could not render text. Check the installed fonts and retry.";
 
+/// Send every cue to the shared validator and UTF-8 writer, including unshifted neighbors.
+pub(crate) fn subtitles(cues: &[Cue], range: &lyrics::SubtitleShift) -> Result<Vec<u8>, String> {
+    let mut rows = Vec::with_capacity(cues.len());
+    for (index, cue) in cues.iter().enumerate() {
+        if cue.text.contains("-->")
+            || cue
+                .text
+                .chars()
+                .any(|c| c.is_control() && !matches!(c, '\n' | '\t'))
+        {
+            return Err(format!(
+                "Remove the arrow (-->) or control character in cue {} before exporting SRT.",
+                index + 1
+            ));
+        }
+        let delta = if (range.first..=range.last).contains(&index) {
+            range.delta
+        } else {
+            0
+        };
+        rows.push((cue.start + delta, cue.end + delta, &cue.text));
+    }
+    let mut packet = b"SRT\n".to_vec();
+    serde_json::to_writer(&mut packet, &rows).map_err(|_| "Could not encode subtitles.")?;
+    let storyboard = Storyboard::parse(&packet)
+        .map_err(|_| "Cannot export SRT. Shorten the text or split the project to fit 128 KiB.")?;
+    let mut output = Cursor::new(Vec::new());
+    storyboard.write(&mut output)?;
+    Ok(output.into_inner())
+}
+
 /// Build the complete ZIP in memory on a worker thread.
 ///
 /// # Errors
@@ -141,6 +172,56 @@ fn sprite(cue: &Cue, project: &Project, options: &usvg::Options<'_>) -> Result<V
 mod tests {
     use super::*;
     use std::io::Read;
+
+    #[test]
+    fn subtitle_range_keeps_gaps_and_multiline_text() -> Result<(), String> {
+        let t = lyrics::parse(&Project {
+            source: "00:00:01,000 --> 00:00:02,000\nDoor\n二\n\n00:00:03,000 --> 00:00:04,000\nEnd"
+                .into(),
+            ..Project::default()
+        })?;
+        for (first, last, shift) in [
+            (-1, 0, "0"),
+            (1, 0, "0"),
+            (0, 2, "0"),
+            (0, 1, "-1001"),
+            (1, 1, "-1001"),
+            (0, 1, "1.2"),
+            (0, 1, "600001"),
+        ] {
+            assert!(t.subtitle_shift(first, last, shift).is_err());
+        }
+        let bytes = subtitles(&t.cues, &t.subtitle_shift(0, 1, "-1000")?)?;
+        let copy = lyrics::parse(&lyrics::open_file("copy.srt", &bytes)?)?;
+        assert_eq!(copy.cues[0].start, 0);
+        assert_eq!(copy.cues[0].text, "Door\n二");
+        assert_eq!(copy.cues[1].start - copy.cues[0].end, 1000);
+        let end = lyrics::parse(&Project {
+            source: "03:59:59,000 --> 04:00:00,000\nEnd".into(),
+            ..Project::default()
+        })?;
+        assert!(end.subtitle_shift(0, 0, "1").is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn subtitle_preflight_rejects_unsafe_text_and_expanded_lrc() -> Result<(), String> {
+        let repeated: String = (0..500)
+            .map(|i| format!("[{:02}:{:02}]", i / 60, i % 60))
+            .collect();
+        for source in [
+            "[00:00]a --> b".into(),
+            "[00:00]a\u{85}b".into(),
+            repeated + &"東".repeat(100),
+        ] {
+            let t = lyrics::parse(&Project {
+                source,
+                ..Project::default()
+            })?;
+            assert!(subtitles(&t.cues, &t.subtitle_shift(0, 0, "0")?).is_err());
+        }
+        Ok(())
+    }
 
     #[test]
     fn zip_reuses_sprites_and_preserves_short_fades() -> Result<(), Box<dyn std::error::Error>> {
