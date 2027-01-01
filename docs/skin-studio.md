@@ -143,7 +143,9 @@ Verify the OS picker, physical file drops, overwrite confirmation and actual gam
 
 ## Convert SVG artwork
 
-Choose an image slot in **Element library**, then **Alternatives → Convert SVG to PNG**. Select a UTF-8 SVG up to 128 KiB. Use a static drawing with the SVG namespace, solid fills or strokes, simple shapes, paths and groups. Use pixel dimensions or supply a viewBox. The output fits within 4,096 pixels per side and 8 megapixels. The converter rejects embedded media, links, scripts, XML declarations beyond a simple version header, comments, CSS, gradients, filters and transforms. Flatten complex artwork first.
+Choose an image slot in **Element library**, then **Alternatives → Convert SVG to PNG**. Select a UTF-8 SVG up to 128 KiB. Use a static drawing with the SVG namespace, solid fills or strokes, simple shapes, paths and groups. Use pixel dimensions or supply a viewBox. The output fits within 4,096 pixels per side and 8 megapixels. Solid colors can use names, hex or comma-separated `rgb()` and `rgba()` values. Use integer channels from 0 to 255 and an optional alpha from 0 to 1.
+
+On shapes and groups, use numeric `translate`, `scale`, `rotate` or six-value `matrix` transforms. Separate operations with whitespace or commas. A list can hold up to 16 operations and 512 characters. The converter checks the combined effect of nested transforms. Flatten extreme scales, collapsed shapes and transforms on the root SVG before importing. Embedded media, links, scripts, XML declarations beyond a simple version header, comments, CSS, gradients and filters remain unsupported.
 
 The PNG goes to **Toolbox uploads**. Studio selects that exact upload and shows its size. Inspect the proposed replacement before choosing **Apply replacement**. This replaces the entire slot, including all animation frames and density variants. **Undo** restores the previous slot. The source SVG remains on disk and is never bundled into the skin.
 

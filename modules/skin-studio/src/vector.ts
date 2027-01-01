@@ -26,13 +26,74 @@ const paint = new Set([
 ]);
 const numeric = /^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/i;
 const unsupported =
-  'Use a static SVG with simple shapes and solid colors. Remove styles, transforms, links, effects and embedded media.';
+  'Use a static SVG with simple shapes and solid colors. Remove styles, links, effects and embedded media.';
 
 function number(value: string) {
   const n = Number(value);
   if (!numeric.test(value) || !Number.isFinite(n) || Math.abs(n) > 100_000)
     throw Error(unsupported);
   return n;
+}
+
+function color(value: string) {
+  if (
+    /^(?:#[0-9a-f]{3,8}|[a-z]{1,24})$/i.test(value) &&
+    (value === 'none' || CSS.supports('color', value))
+  )
+    return value;
+  const match = /^(rgba?)\(([^()]+)\)$/i.exec(value);
+  if (!match) throw Error(unsupported);
+  const parts = match[2]!.split(',').map((part) => part.trim());
+  if (parts.length !== (match[1]!.toLowerCase() === 'rgba' ? 4 : 3)) throw Error(unsupported);
+  const channels = parts.slice(0, 3);
+  if (!channels.every((part) => /^\d{1,3}$/.test(part) && Number(part) <= 255))
+    throw Error(unsupported);
+  const alpha = number(parts[3] ?? '1');
+  if (alpha < 0 || alpha > 1) throw Error(unsupported);
+  return 'rgba(' + [...channels.map(Number), alpha].join(',') + ')';
+}
+
+function coefficients(matrix: DOMMatrixReadOnly) {
+  const { a, b, c, d, e, f } = matrix;
+  const values = [a, b, c, d, e, f];
+  if (
+    values.some((v, i) => !Number.isFinite(v) || Math.abs(v) > (i < 4 ? 4096 : 1_000_000)) ||
+    Math.abs(a * d - b * c) < 1e-9
+  )
+    throw Error('Simplify extreme or collapsed transforms in this SVG.');
+  return values;
+}
+
+// Parse numeric SVG transform lists ourselves. Only a canonical 2D matrix reaches the decoder.
+function transform(value: string, parent: DOMMatrixReadOnly) {
+  if (!value || value.length > 512) throw Error(unsupported);
+  let local = new DOMMatrix();
+  let combined = parent;
+  for (let i = 0; value; i++) {
+    const call = /^(translate|scale|rotate|matrix)\s*\(([^()]+)\)/.exec(value);
+    if (!call || i >= 16) throw Error(unsupported);
+    const args = call[2]!
+      .trim()
+      .split(/\s*,\s*|\s+/)
+      .map(number);
+    const [x, y = 0, z = 0] = args;
+    if (call[1] === 'translate' && args.length <= 2) local = local.translate(x, y);
+    else if (call[1] === 'scale' && args.length <= 2) local = local.scale(x, args[1] ?? x);
+    else if (call[1] === 'rotate' && (args.length === 1 || args.length === 3))
+      local = local.translate(y, z).rotate(x).translate(-y, -z);
+    else if (call[1] === 'matrix' && args.length === 6) local = local.multiply(new DOMMatrix(args));
+    else throw Error(unsupported);
+    coefficients(local);
+    combined = parent.multiply(local);
+    coefficients(combined);
+    value = value.slice(call[0].length);
+    if (value) {
+      const separator = /^(?:\s*,\s*|\s+)/.exec(value);
+      if (!separator || separator[0].length === value.length) throw Error(unsupported);
+      value = value.slice(separator[0].length);
+    }
+  }
+  return { combined, text: 'matrix(' + coefficients(local).join(' ') + ')' };
 }
 
 function dimension(value: string | null, fallback?: number) {
@@ -67,7 +128,8 @@ function sanitize(source: string) {
   let nodes = 0,
     coordinates = 0,
     drawables = 0;
-  function copy(input: Element, target: Element, depth: number) {
+  function copy(input: Element, target: Element, depth: number, parent: DOMMatrixReadOnly) {
+    let combined = parent;
     const name = input.localName;
     const allowed = shapes.get(name);
     if (
@@ -83,14 +145,17 @@ function sanitize(source: string) {
     for (const attribute of Array.from(input.attributes)) {
       const key = attribute.name,
         value = attribute.value.trim();
+      if (key === 'transform' && depth > 0) {
+        const result = transform(value, parent);
+        combined = result.combined;
+        target.setAttribute(key, result.text);
+        continue;
+      }
       if (!paint.has(key) && !allowed.includes(key)) throw Error(unsupported);
       if (input === root && allowed.includes(key)) continue;
       if (key === 'fill' || key === 'stroke') {
-        if (
-          !/^(?:#[0-9a-f]{3,8}|[a-z]{1,24})$/i.test(value) ||
-          (value !== 'none' && !CSS.supports('color', value))
-        )
-          throw Error(unsupported);
+        target.setAttribute(key, color(value));
+        continue;
       } else if (key === 'd' || key === 'points') {
         if (
           !(key === 'd' ? /^[Mm][MmZzLlHhVvCcSsQqTtAa0-9Ee+.,\s-]+$/ : /^[0-9Ee+.,\s-]+$/).test(
@@ -113,11 +178,16 @@ function sanitize(source: string) {
       if (node.nodeType === Node.TEXT_NODE && !node.textContent?.trim()) continue;
       if (!(node instanceof Element) || (name !== 'g' && name !== 'svg')) throw Error(unsupported);
       const child = output.createElementNS(namespace, node.localName);
-      copy(node, child, depth + 1);
+      copy(node, child, depth + 1, combined);
       target.appendChild(child);
     }
   }
-  copy(root, svg, 0);
+  const scale = view ? Math.min(width / view[2]!, height / view[3]!) : 1;
+  // Account for magnification when checking nested transforms. A large viewBox can
+  // shrink ordinary artwork to a single pixel without collapsing its geometry.
+  const viewport = new DOMMatrix().scale(Math.max(1, scale));
+  coefficients(viewport);
+  copy(root, svg, 0, viewport);
   if (!drawables) throw Error('Choose an SVG that contains artwork.');
   return { width, height, svg: new XMLSerializer().serializeToString(svg) };
 }
