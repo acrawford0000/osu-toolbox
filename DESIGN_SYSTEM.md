@@ -43,6 +43,8 @@ Use `FilterPanel` to show more filters directly below the entire toolbar. Render
 
 Use `ToggleFilter` for a set of independently selectable boxes with two matching modes. Bind `selection` to the owning search session. Supply `modOptions()` from score-queries for the shared recording and score controls. Keep selected options visible when collapsing the list. Group related limits in `filter-pair` layouts inside `filter-limits` so a minimum and maximum always wrap together.
 
+Use `activeCondition` for a restored condition that conflicts with the second matching mode and the exclusive choice. Provide a short explanation, a clear label and a callback. Clearing it preserves individual choices and returns focus to the first mode. The calling feature handles incompatible saved combinations before binding them.
+
 ## Collection workspaces
 
 Use `CollectionPicker` for grouped game and Toolbox filters. Supply the existing game options, including the reset choice. The picker preserves the selected copy version when the head changes. Place `CopyAction` beside an exact revision to append it or start a named copy. Without a hash it creates an empty copy. Both use the host’s shared library provider. Keep music queues and game-only browsers on the default `LibrarySearch` path.

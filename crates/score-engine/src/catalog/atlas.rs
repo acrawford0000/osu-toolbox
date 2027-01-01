@@ -2,8 +2,7 @@
 //! original publication and title/hash sort. Individual lookups always use MD5.
 use super::{Beatmap, details, query::lookup, tags};
 use crate::{
-    Error, PlayedDifficulty, Profile, ReplayComparison, collections::sql,
-    difficulty::snapshot_number, maps, ratings::CALCULATOR, sources,
+    Error, Profile, ReplayComparison, collections::sql, maps, ratings::CALCULATOR, sources,
 };
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
@@ -51,25 +50,10 @@ const ELIGIBLE: u32 = 1 << 31;
 const UNKNOWN: u32 = 1 << 30;
 
 fn base_mask(data: Option<&str>, comparisons: &[ReplayComparison]) -> u32 {
-    let Some(item) = data.and_then(details::decode) else {
-        return UNKNOWN;
-    };
-    if item.stars.is_none() && comparisons.iter().any(ReplayComparison::needs_rating) {
-        return UNKNOWN;
-    }
-    let stats = PlayedDifficulty {
-        ar: snapshot_number(item.ar),
-        od: snapshot_number(item.od),
-        cs: snapshot_number(item.cs),
-        hp: snapshot_number(item.hp),
-    };
-    if comparisons
-        .iter()
-        .all(|c| c.matches(item.stars, Some(stats)))
-    {
-        ELIGIBLE
-    } else {
-        0
+    match details::matches(data, comparisons) {
+        Some(true) => ELIGIBLE,
+        Some(false) => 0,
+        None => UNKNOWN,
     }
 }
 
@@ -232,10 +216,7 @@ impl Profile {
         let indexed = numeric && db.table_exists(None, "catalog_details").map_err(sql)?;
         // One ordered scan. Plain text never reads the optional detail cache.
         let (column, join) = if indexed {
-            (
-                "CASE WHEN length(CAST(d.data AS BLOB))<2048 AND length(d.sha)=32 THEN d.data END",
-                "LEFT JOIN catalog_details d ON d.hash=r.hash AND d.calculator=?4 AND d.policy=?5",
-            )
+            (details::SEARCH_COLUMN, details::SEARCH_JOIN)
         } else {
             ("NULL", "")
         };

@@ -8,6 +8,8 @@
 
 The performance settings retain a one-way switch for legacy rosu-pp histories. The keyboard fixture switches a managed history to Lazer 2026 and checks player retention. Shared imports, caches and CLI comparison paths keep both engines.
 
+The [Fun mods filter](../search.md#mod-filters) keeps individual controls under More mods. The synthetic saved-search check covers keyboard clearing of a supplied group, retaining HD, applying an older Strict subset and recovering conflicting conditions or exclusions. Group activation remains a separate UI decision.
+
 **Copy score link** uses the existing native score URL service on demand. Recheck aliases against the selected result. More than 64 aliases, conflicting IDs or stale results must never choose an arbitrary alias. The browser fixture uses an isolated clipboard mock.
 
 The [gameplay breakdown](../gameplay-tags.md#check-which-maps-lack-labels) uses the selected player and ruleset. The worker groups each revision once and keeps conversions, unavailable files and unprocessed maps separate from model abstentions. Synthetic tests exercise the counts, verified reads and cancelled analysis. No conclusion about real low-star prevalence follows from fixtures alone.

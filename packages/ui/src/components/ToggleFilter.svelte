@@ -2,6 +2,7 @@
   import { Button } from './ui/button';
   import Icon from './Icon.svelte';
   import Layout from './Layout.svelte';
+  import Note from './Note.svelte';
 
   type Option = { value: string; label: string; title: string };
   let {
@@ -10,6 +11,7 @@
     options,
     exclusive,
     more,
+    activeCondition,
     visible = 11,
     selection = $bindable({ values: [], strict: false }),
   }: {
@@ -18,6 +20,7 @@
     options: Option[];
     exclusive?: string;
     more: string;
+    activeCondition?: { label: string; hint: string; clearLabel: string; clear: () => void };
     visible?: number;
     selection?: { values: string[]; strict: boolean };
   } = $props();
@@ -44,6 +47,21 @@
 
 <fieldset bind:this={group} class="grid min-w-0 gap-2">
   <legend class="sr-only">{label}</legend>
+  {#if activeCondition}
+    <Layout kind="row">
+      <Note>{activeCondition.label} · {activeCondition.hint}</Note>
+      <Button
+        size="sm"
+        variant="outline"
+        onclick={() => {
+          group.querySelector<HTMLButtonElement>('[role="group"] button')?.focus();
+          activeCondition?.clear();
+        }}
+      >
+        {activeCondition.clearLabel}
+      </Button>
+    </Layout>
+  {/if}
   <Layout kind="row">
     <span class="text-sm font-medium">{label}</span>
     <div
@@ -56,6 +74,7 @@
         <Button
           size="sm"
           variant={pressed ? 'default' : 'ghost'}
+          disabled={!!activeCondition && index === 1}
           aria-pressed={pressed}
           onclick={() => (selection = { ...selection, strict: index === 1 })}
         >
@@ -70,6 +89,7 @@
           variant={pressed ? 'default' : 'outline'}
           size="sm"
           class="relative min-w-12 px-3.5"
+          disabled={!!activeCondition && option.value === exclusive}
           aria-pressed={pressed}
           title={option.title}
           onclick={() => toggle(option.value, i)}
@@ -95,13 +115,13 @@
       <Button
         size="sm"
         variant="ghost"
-        aria-label={'Clear ' + label.toLowerCase()}
+        aria-label={(activeCondition ? 'Clear individual ' : 'Clear ') + label.toLowerCase()}
         onclick={() => {
           restoreFocus();
           selection = { ...selection, values: [] };
         }}
       >
-        <Icon name="X" size={14} />Clear
+        <Icon name="X" size={14} />{activeCondition ? 'Clear individual' : 'Clear'}
       </Button>
     {/if}
   </Layout>

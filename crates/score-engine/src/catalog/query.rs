@@ -1,6 +1,8 @@
 //! Read a bounded page, or resolve one current file by exact revision.
-use super::decode;
-use crate::{Error, Profile, collections::sql, maps, sources};
+use super::{decode, details};
+use crate::{
+    Error, Profile, ReplayComparison, collections::sql, maps, ratings::CALCULATOR, sources,
+};
 use rusqlite::{Connection, params, params_from_iter};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -28,6 +30,8 @@ pub enum Sort {
 pub struct Query {
     /// Match terms in artist, title, mapper, difficulty or revision.
     pub search: String,
+    /// Compare indexed, native difficulty without score modifiers.
+    pub comparisons: Vec<ReplayComparison>,
     /// Restrict results to copies installed for stable or lazer.
     pub kind: Option<String>,
     /// Native ruleset, independent of converted scores.
@@ -56,6 +60,7 @@ impl Default for Query {
     fn default() -> Self {
         Self {
             search: String::new(),
+            comparisons: Vec::new(),
             kind: None,
             mode: None,
             installation: String::new(),
@@ -100,6 +105,8 @@ pub struct Beatmap {
 pub struct Page {
     /// Total number of matching distinct revisions.
     pub total: u32,
+    /// Otherwise eligible revisions missing a requested base value.
+    pub unknown: u32,
     /// Results in title, revision order.
     pub items: Vec<Beatmap>,
 }
@@ -231,6 +238,8 @@ impl Profile {
             || q.installation.len() > 128
             || q.collection.len() > 64
             || q.search.split_whitespace().count() > 32
+            || q.comparisons.len() > 64
+            || q.comparisons.iter().any(|term| !term.valid())
         {
             return Err("Invalid beatmap query".to_owned().into());
         }
@@ -268,8 +277,14 @@ impl Profile {
             }
             filter.push_str(" JOIN catalog_order sorting ON sorting.hash=r.hash");
         }
-        filter.push_str(" WHERE 1");
         let mut args = Vec::new();
+        let numeric = !q.comparisons.is_empty();
+        let indexed = numeric && db.table_exists(None, "catalog_details").map_err(sql)?;
+        if indexed {
+            filter.push_str(details::SEARCH_JOIN);
+            args.extend([CALCULATOR.to_owned(), details::POLICY.to_owned()]);
+        }
+        filter.push_str(" WHERE 1");
         if !q.revision.is_empty() {
             filter.push_str(" AND r.hash=?");
             args.push(revision(&q.revision)?);
@@ -348,6 +363,50 @@ impl Profile {
             filter.push_str(" AND instr(terms,?)>0");
             args.push(term.to_lowercase());
         }
+        let order = match column {
+            Some(key) => format!("sorting.{key} {direction},sorting.hash {direction}"),
+            None => format!("r.title {direction},r.hash {direction}"),
+        };
+        if indexed {
+            // Count across the full ordered scope while retaining only the requested page.
+            let mut stmt = db
+                .prepare(&format!(
+                    "SELECT r.hash,{}{filter} ORDER BY {order}",
+                    details::SEARCH_COLUMN
+                ))
+                .map_err(sql)?;
+            let mut rows = stmt.query(params_from_iter(&args)).map_err(sql)?;
+            let mut page = Page {
+                total: 0,
+                unknown: 0,
+                items: Vec::with_capacity(q.limit as usize),
+            };
+            let range = q.offset..q.offset + q.limit;
+            let mut scanned = 0;
+            while let Some(row) = rows.next().map_err(sql)? {
+                scanned += 1;
+                if scanned > maps::MAX_MAPS {
+                    return Err(Error::Unmanaged);
+                }
+                let data = row.get_ref(1).map_err(sql)?.as_str().ok();
+                match details::matches(data, &q.comparisons) {
+                    None => page.unknown += 1,
+                    Some(false) => {}
+                    Some(true) => {
+                        if range.contains(&page.total) {
+                            let hash = row
+                                .get_ref(0)
+                                .map_err(sql)?
+                                .as_str()
+                                .map_err(|_| Error::Unmanaged)?;
+                            page.items.push(lookup(&db, hash)?.ok_or(Error::Unmanaged)?);
+                        }
+                        page.total += 1;
+                    }
+                }
+            }
+            return Ok(page);
+        }
         let total = db
             .query_row(
                 &format!("SELECT COUNT(*){filter}"),
@@ -355,10 +414,13 @@ impl Profile {
                 |row| row.get(0),
             )
             .map_err(sql)?;
-        let order = match column {
-            Some(key) => format!("sorting.{key} {direction},sorting.hash {direction}"),
-            None => format!("r.title {direction},r.hash {direction}"),
-        };
+        if numeric {
+            return Ok(Page {
+                total: 0,
+                unknown: total,
+                items: Vec::new(),
+            });
+        }
         let mut stmt = db
             .prepare(&format!(
                 "SELECT r.hash{filter} ORDER BY {order} LIMIT ? OFFSET ?"
@@ -372,7 +434,11 @@ impl Profile {
             let hash: String = row.get(0).map_err(sql)?;
             items.push(lookup(&db, &hash)?.ok_or(Error::Unmanaged)?);
         }
-        Ok(Page { total, items })
+        Ok(Page {
+            total,
+            unknown: 0,
+            items,
+        })
     }
 
     /// Read one still-installed difficulty, trying other copies if a file was

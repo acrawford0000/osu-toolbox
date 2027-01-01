@@ -189,6 +189,7 @@ export class ReplayFilters {
   query = $state('');
   parsed = $derived(parsePlayedSearch(this.query));
   mods = $state.raw<ModSelection>({ values: [], strict: false });
+  hasMods = $derived(!!(this.mods.values.length || this.mods.anyFun));
   source = $state('');
   origin = $state('');
   mode = $state('');
@@ -308,7 +309,7 @@ export class ReplayFilters {
     return {
       query: this.parsed.query,
       comparisons: this.parsed.comparisons.length ? this.parsed.comparisons : undefined,
-      mods: this.mods.values.length ? this.mods : undefined,
+      mods: this.hasMods ? this.mods : undefined,
       kind: this.source || null,
       origin: this.origin || null,
       order: this.order,

@@ -119,6 +119,7 @@ export const music: MusicLibrary = library
   : sampleMusic;
 
 export interface BeatmapQuery {
+  comparisons?: Parameters<Viewer['maps']>[0]['comparisons'];
   mode?: number | null;
   kind?: string | null;
   collection_revision?: string;
@@ -147,7 +148,7 @@ export interface Beatmap {
 export const beatmaps = library
   ? {
       search: (query: BeatmapQuery = {}) =>
-        invoke<{ total: number; items: Beatmap[] }>('beatmap_search', { query }),
+        invoke<{ total: number; unknown: number; items: Beatmap[] }>('beatmap_search', { query }),
       refresh: () => music.refresh(),
     }
   : undefined;
@@ -228,10 +229,11 @@ function replayBridge(studio: boolean): Viewer {
       isTauri() && !studio ? (request) => invoke('viewer_difficulty', { request }) : undefined,
     performance: (request) => invoke('viewer_performance', { request, studio }),
     beatmap: (hash) => invoke('viewer_beatmap', { studio, hash }),
-    maps: ({ query, kind, mode, collection, offset, hash, mapset }) =>
+    maps: ({ query, comparisons, kind, mode, collection, offset, hash, mapset, limit = 24 }) =>
       beatmaps
         ? beatmaps.search({
             search: query,
+            comparisons,
             revision: hash ?? undefined,
             mapset,
             kind,
@@ -239,7 +241,7 @@ function replayBridge(studio: boolean): Viewer {
             collection: collection?.[0],
             collection_revision: collection?.[1],
             offset,
-            limit: 24,
+            limit,
           })
         : Promise.resolve({ total: 0, items: [] }),
     open: (scoreId, client) =>

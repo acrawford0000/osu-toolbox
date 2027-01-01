@@ -81,6 +81,7 @@ export function criteria(f: Filters, preset: string) {
     add((f.collection.exclude ? 'Outside ' : 'In ') + f.collection.label, 'collection');
   if (!f.includeStable) add('No stable', 'includeStable');
   if (!f.includeLazer) add('No lazer', 'includeLazer');
+  if (f.anyFun) add('Any Fun mod', 'anyFun');
   if (f.mod) {
     const action =
       f.modMatch === 'exclude' ? 'Without' : f.modMatch === 'exact' ? 'Strict match' : 'Includes';

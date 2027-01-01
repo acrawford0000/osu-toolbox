@@ -178,8 +178,11 @@ async function open(
                 )
                   throw Error('Stale collection.');
                 const offset = Number(query.offset);
+                if (query.search === 'Unindexed' && query.comparisons)
+                  return { total: 0, unknown: 4, items: [] };
                 return {
                   total: 25,
+                  unknown: query.comparisons ? 3 : 0,
                   items: Array.from({ length: offset ? 1 : 24 }, (_, index) => ({
                     revision: (index + offset).toString(16).padStart(32, '0'),
                     title: 'Orbits ' + (index + offset),
@@ -1127,6 +1130,59 @@ test('toolbox · search survives Home and resets with keyboard focus', async ({ 
   await open(page);
   await button(page, 'Search replays').click();
   await checkSearchSession(page, 'Search replays');
+});
+
+test('toolbox · Auto only uses base values, pages independently and restores the picker', async ({
+  page,
+}) => {
+  await open(page);
+  await button(page, 'Search replays').click();
+  const only = page.getByRole('checkbox', { name: 'Auto only' });
+  await page.getByRole('searchbox', { name: 'Search replays' }).fill('Orbits ar>9 sr<=5');
+  await only.check();
+  const search = page.getByRole('searchbox', { name: 'Search beatmaps' });
+  const latest = async () => {
+    const request = (await recordedCalls(page)).filter((s) => s.startsWith('maps:')).at(-1);
+    return request && JSON.parse(request.slice(5));
+  };
+  await expect(page.getByText(/3 skipped for missing base/)).toBeVisible();
+  await expect(page.getByText(/25 difficulties/)).toBeVisible();
+  await button(page, 'Next').click();
+  const recordings = button(page, 'Find recordings for Kinu – Orbits 24 [Beyond]');
+  await expect(recordings).toBeVisible();
+  expect(await latest()).toMatchObject({
+    search: 'Orbits',
+    offset: 24,
+    comparisons: [
+      { field: 'ar', operator: '>', value: 9 },
+      { field: 'stars', operator: '<=', value: 5 },
+    ],
+  });
+  await recordings.click();
+  await expect(page.getByRole('searchbox', { name: 'Search attempts' })).toHaveValue('');
+  await button(page, 'Back to beatmaps').click();
+  await expect(recordings).toBeFocused();
+  await expect(search).toHaveValue('Orbits ar>9 sr<=5');
+  await button(page, 'Filters').click();
+  const ar = page.getByLabel('Approach rate (AR)');
+  await ar.fill('>=8');
+  await expect.poll(latest).toMatchObject({
+    offset: 0,
+    comparisons: [
+      { field: 'stars', operator: '<=', value: 5 },
+      { field: 'ar', operator: '>=', value: 8 },
+    ],
+  });
+  await ar.press('Escape');
+  await expect(button(page, 'Filters')).toBeFocused();
+  await search.fill('Unindexed stars!=5');
+  await expect(page.getByText(/4 skipped for missing base/)).toBeVisible();
+  await expect(button(page, 'Next')).toHaveCount(0);
+  await only.uncheck();
+  await expect(page.getByRole('searchbox', { name: 'Search replays' })).toHaveValue(
+    'Unindexed stars!=5',
+  );
+  await expect(page.getByText(/Played difficulty ·/)).toBeVisible();
 });
 
 test('toolbox · replay filters send played bounds separately and restore Auto after clearing', async ({

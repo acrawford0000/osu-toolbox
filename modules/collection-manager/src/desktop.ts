@@ -1,4 +1,5 @@
 import type { CollectionInfo } from '@osu-toolbox/ui';
+import type { PlayedComparison } from '@osu-toolbox/score-queries';
 export type Source = { id: string; kind: string; available: boolean };
 export type Version = {
   id: string;
@@ -45,6 +46,7 @@ export interface Manager {
   progress(): Promise<[string, number, number] | null>;
   cover(id: string): Promise<ArrayBuffer>;
   search(query: {
+    comparisons?: PlayedComparison[];
     sort: string;
     descending: boolean;
     search: string;
@@ -53,7 +55,7 @@ export interface Manager {
     installation: string;
     collection: string;
     collection_revision?: string;
-  }): Promise<{ items: Difficulty[]; total: number }>;
+  }): Promise<{ items: Difficulty[]; total: number; unknown?: number }>;
   list(): Promise<Version[]>;
   history(id: string): Promise<Version[]>;
   read(id: string, version: number): Promise<Copy>;

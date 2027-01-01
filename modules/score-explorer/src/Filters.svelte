@@ -36,6 +36,12 @@
     open = $bindable(false),
   }: { view: Workspace; search?: HTMLInputElement | null; open?: boolean } = $props();
   let f = $derived(view.filters);
+  const hasExclusion = $derived(f.modMatch === 'exclude' && !!f.mod);
+  const conflictingGroup = $derived(
+    f.anyFun &&
+      !hasExclusion &&
+      (f.modMatch === 'exact' || modSelection(f.mod, f.modMatch).values.includes('NM')),
+  );
   let collections = $derived(view.collections);
   let selection = $derived(
     f.collection && copyPin(f.collection.id)
@@ -73,7 +79,9 @@
     criteria(f, presets.find((p) => p.value === f.preset)?.label ?? 'All plays'),
   );
   let source = $derived(f.includeLazer ? (f.includeStable ? '' : 'lazer') : 'stable');
-  const mods = $derived(modOptions(view.summary.allMods));
+  const mods = $derived(
+    modOptions(view.summary.allMods, f.anyFun ? () => view.patch({ anyFun: false }) : undefined),
+  );
   const limits = [
     [
       ['minStars', 'Min stars'],
@@ -251,20 +259,41 @@
       </Note>{/if}
     {#snippet excluded()}
       <Layout kind="row">
-        <Note>Saved exclusion · {f.mod}</Note>
-        <Button
-          size="sm"
-          variant="outline"
-          onclick={() => view.patch({ mod: '', modMatch: 'contains' })}
-        >
-          Clear excluded mods
-        </Button>
+        {#if hasExclusion}
+          <Note>Saved exclusion · {f.mod}</Note>
+          <Button
+            size="sm"
+            variant="outline"
+            onclick={() => view.patch({ mod: '', modMatch: 'contains' })}
+          >
+            Clear excluded mods
+          </Button>
+        {/if}
+        {#if f.anyFun}
+          <Note>
+            {conflictingGroup
+              ? 'Clear Fun mods to use the saved Strict match or No Mod selection.'
+              : 'Any Fun mod'}
+          </Note>
+          <Button
+            size="sm"
+            variant="outline"
+            onclick={() => {
+              view.patch({ anyFun: false });
+              search?.focus();
+            }}
+          >
+            Clear Fun mods
+          </Button>
+        {/if}
       </Layout>
     {/snippet}
     <PlayedFilters
       {mods}
-      exclusion={f.modMatch === 'exclude' && f.mod ? excluded : undefined}
-      bind:selection={() => modSelection(f.mod, f.modMatch), (value) => view.patch(modPatch(value))}
+      exclusion={hasExclusion || conflictingGroup ? excluded : undefined}
+      bind:selection={
+        () => modSelection(f.mod, f.modMatch, f.anyFun), (value) => view.patch(modPatch(value))
+      }
       fields={difficultyFields}
       model={numericInput}
       bind:query={() => f.search, (search) => view.patch({ search }, true)}

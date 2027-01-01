@@ -167,6 +167,7 @@ export type Filters = {
   maxMisses: number | null;
   mod: string;
   modMatch: 'exact' | 'contains' | 'exclude';
+  anyFun?: boolean;
   excludedMods: string[];
   ascending: boolean;
   bestPerMap: boolean;
@@ -194,6 +195,7 @@ export const defaultFilters: Filters = {
   maxMisses: null,
   mod: '',
   modMatch: 'contains',
+  anyFun: false,
   excludedMods: [],
   ascending: false,
   bestPerMap: false,
@@ -348,17 +350,16 @@ export function gainLabel(s: Score) {
   return n === null ? '—' : (n > 0 ? '+' : '') + n.toFixed(1);
 }
 function matchesMods(s: Score, f: Filters, want: ModSelection) {
-  if (!f.mod && !f.excludedMods.length) return true;
   const present = modNames(s);
   if (f.excludedMods.some((m) => present.some((name) => filterMod(name) === filterMod(m))))
     return false;
-  if (!f.mod) return true;
-  if (f.modMatch === 'exclude') {
+  if (f.modMatch === 'exclude' && f.mod) {
+    if (want.anyFun && !matchesModSelection(present, { ...want, values: [] }, s.mode)) return false;
     return f.mod === 'NM'
       ? present.length > 0
       : !present.some((m) => want.values.includes(filterMod(m)));
   }
-  return matchesModSelection(present, want);
+  return matchesModSelection(present, want, s.mode);
 }
 function inRange(value: number | null, min: number | null, max: number | null) {
   return (
@@ -406,7 +407,7 @@ export function filterScores(
   const matches = collectionMatch(f.collection, collection);
   if (f.pattern && !patterns) throw new Error('Gameplay tags are unavailable.');
   const { terms, numeric } = parseScoreSearch(f.search);
-  const want = modSelection(f.mod, f.modMatch);
+  const want = modSelection(f.mod, f.modMatch, f.anyFun);
   const cleared = new Map<string, number>();
   if (f.hideCleared)
     for (const s of scores)
@@ -434,7 +435,7 @@ export function filterScores(
     if (f.minStars > 0 && (s.stars === null || s.stars < f.minStars)) return false;
     if (f.maxStars != null && (s.stars === null || s.stars > f.maxStars)) return false;
     if (f.maxMisses !== null && (s.misses < 1 || s.misses > f.maxMisses)) return false;
-    if ((f.mod || f.excludedMods.length) && !matchesMods(s, f, want)) return false;
+    if ((f.mod || f.anyFun || f.excludedMods.length) && !matchesMods(s, f, want)) return false;
     if (!inRange(s.pp, f.minPp, f.maxPp) || !inRange(s.accuracy, f.minAccuracy, f.maxAccuracy))
       return false;
     if (

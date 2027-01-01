@@ -123,8 +123,42 @@ fn base_comparisons_use_completed_batches_and_exclude_unknowns_without_scores() 
         ]
     }))?;
     assert_eq!(masks(&query)?, vec![UNKNOWN | 1; 18]);
+    let mut picker = Query {
+        search: query.search.clone(),
+        comparisons: query.comparisons.clone(),
+        installation: p.sources()?[0].id(),
+        kind: Some("stable".into()),
+        mode: Some(0),
+        limit: 3,
+        offset: 14,
+        ..Default::default()
+    };
+    let empty = p.beatmaps(&picker)?;
+    assert_eq!((empty.total, empty.unknown, empty.items.len()), (0, 18, 0));
     assert!(p.index_beatmap_details(|done, _| done == 16)?);
     let partial = masks(&query)?;
+    let page = p.beatmaps(&picker)?;
+    assert_eq!((page.total, page.unknown, page.items.len()), (16, 2, 2));
+    let ordered: Vec<_> = points
+        .iter()
+        .zip(&partial)
+        .filter(|(_, mask)| **mask & ELIGIBLE != 0)
+        .map(|(point, _)| &point.hash)
+        .collect();
+    assert_eq!(
+        page.items
+            .iter()
+            .map(|item| &item.revision)
+            .collect::<Vec<_>>(),
+        ordered[14..]
+    );
+    picker.descending = true;
+    picker.sort = score_engine::catalog::Sort::Artist;
+    picker.offset = 0;
+    picker.limit = 1;
+    let mut by_hash = ordered;
+    by_hash.sort();
+    assert_eq!(&p.beatmaps(&picker)?.items[0].revision, by_hash[15]);
     assert_eq!(
         partial
             .iter()
@@ -142,6 +176,11 @@ fn base_comparisons_use_completed_batches_and_exclude_unknowns_without_scores() 
         fs::remove_file(set.join(format!("{index}.osu")))?;
     }
     assert!(!p.index_beatmap_details(|_, _| false)?);
+    let resumed = p.beatmaps(&picker)?;
+    assert_eq!((resumed.total, resumed.unknown), (17, 1));
+    picker.mode = Some(1);
+    assert_eq!(p.beatmaps(&picker)?.unknown, 0);
+    picker.mode = None;
     assert_eq!(
         masks(&query)?
             .iter()
@@ -151,6 +190,11 @@ fn base_comparisons_use_completed_batches_and_exclude_unknowns_without_scores() 
     );
     query.search.clear();
     query.comparisons = serde_json::from_str(r#"[{"field":"ar","operator":">","value":9.1}]"#)?;
+    picker.comparisons = query.comparisons.clone();
+    let excluded = p.beatmaps(&picker)?;
+    assert_eq!((excluded.total, excluded.unknown), (0, 1));
+    picker.comparisons = vec![query.comparisons[0]; 65];
+    assert!(p.beatmaps(&picker).is_err());
     assert!(masks(&query)?.iter().all(|mask| mask & ELIGIBLE == 0));
     query.search = "glow ".repeat(31);
     assert!(p.beatmap_matches(&token, &query).is_err());

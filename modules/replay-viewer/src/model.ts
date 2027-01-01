@@ -227,6 +227,7 @@ export type SearchPage = {
   players?: string[];
   selectedPlayer?: string;
   total?: number;
+  unknown?: number;
   rows: Attempt[];
   next: number | null;
   unavailable: boolean;
@@ -259,7 +260,9 @@ export type Viewer = {
   playerFlag?: (target: FlagTarget, action: FlagAction) => Promise<FlagRecord>;
   closePopout?: (id: string, session: string) => Promise<void>;
   popout?: (id: string, session: string) => Promise<void>;
-  maps: (filters: Search) => Promise<{ items: MapChoice[]; total: number }>;
+  maps: (
+    filters: Search & { limit?: number },
+  ) => Promise<{ items: MapChoice[]; total: number; unknown?: number }>;
   beatmap: (hash: string) => Promise<Beatmap>;
   collections: () => Promise<import('@osu-toolbox/ui').CollectionInfo[]>;
   refreshMaps: () => Promise<{ warnings: number }>;

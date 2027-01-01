@@ -20,6 +20,7 @@
   let busy = $state(false);
   let launching = $state(false);
   let status = $state('');
+  let unknown = $state(0);
   let tracks = $state.raw<DemoTrack[]>([]);
   let auto = $state<boolean[]>([]);
   let input = $state<HTMLInputElement | null>(null);
@@ -29,6 +30,7 @@
     busy = false;
     launching = false;
     status = '';
+    unknown = 0;
     tracks = [];
     auto = [];
   }
@@ -45,7 +47,10 @@
         s.links.viewer,
         query,
         () => request === token,
-        (n) => (status = 'Checked ' + n + ' local difficulties. Looking for matching audio…'),
+        (n, skipped) => {
+          unknown = skipped;
+          status = 'Checked ' + n + ' local difficulties. Looking for matching audio…';
+        },
       );
       if (token !== request) return;
       tracks = found;
@@ -111,6 +116,13 @@
       />
       <Button disabled={busy || launching} onclick={find}><Icon name="Search" />Find song</Button>
     </Layout>
+    <Note>Base comparisons such as stars&gt;5 apply to each of the four native difficulties.</Note>
+    {#if unknown}
+      <Note live>
+        {unknown.toLocaleString()} skipped for missing base values. In Beatmap Explorer, choose Filters
+        → Index base difficulty.
+      </Note>
+    {/if}
     {#if tracks[0]}
       <strong>{tracks[0].choice.artist} – {tracks[0].choice.title}</strong>
       {#each tracks as t, i (t.choice.revision)}

@@ -55,6 +55,8 @@ Choose **Filters** to expand the controls across the page below the search bar. 
 
 Choose a result preset under **Discover**. In the panel, switch between **Includes mod** and **Strict match** without losing the selected [mod boxes](search.md#mod-filters). The stars, PP and accuracy limits each have their own paired inputs. Remove an active filter with its chip, including limits restored from older saved searches.
 
+Open **More mods** to select individual lazer Fun mods. Picking BR and AD together requires both. If a restored filter requires **Any Fun mod**, clear that condition before choosing **Strict match** or **No Mod**. This keeps the individual choices in place.
+
 Try `ar>10 stars>5`. Approach rate uses the play’s mods and clock speed. AR9 with 1.5× Double Time plays at about AR10.33. Stars use the selected calculator’s result for that play. The AR, OD, CS and HP fields edit the search text. Min and max limits are inclusive and combine with any typed comparisons. See [played difficulty](search.md#search-played-difficulty-in-toolbox) for aliases and missing values.
 
 ## Compare attempts

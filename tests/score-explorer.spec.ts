@@ -200,6 +200,18 @@ test('toolbox · filters span the toolbar and search the played AR without cover
   await expect(button(page, 'DA')).toHaveAttribute('aria-pressed', 'true');
   await button(page, 'DA').press('Space');
   await expect(button(page, 'More mods')).toBeFocused();
+  await button(page, 'Includes mod').press('Space');
+  await button(page, 'More mods').press('Space');
+  await button(page, 'BR').press('Space');
+  await button(page, 'AD').press('Space');
+  await button(page, 'More mods').press('Space');
+  await button(page, 'Strict match').press('Space');
+  await expect(button(page, 'BR')).toHaveAttribute('aria-pressed', 'true');
+  await expect(button(page, 'AD')).toHaveAttribute('aria-pressed', 'true');
+  await button(page, 'BR').press('Space');
+  await expect(button(page, 'More mods')).toBeFocused();
+  await expect(button(page, 'AD')).toHaveAttribute('aria-pressed', 'true');
+  await button(page, 'AD').press('Space');
   await dt.press('Space');
   await button(page, 'Clear mods').press('Enter');
   await expect(button(page, 'More mods')).toBeFocused();
@@ -321,6 +333,76 @@ test('toolbox · modal details preserve grid, paging, focus and attempt history'
   await button(page, 'Close sample').click();
   await expect(button(page, 'Try sample')).toBeVisible();
 });
+test('toolbox · restored Fun condition keeps individual mods and blocks Strict until cleared', async ({
+  page,
+}) => {
+  await page.addInitScript(() =>
+    localStorage.setItem(
+      'osu-toolbox.explorer.v1.searches',
+      JSON.stringify([
+        {
+          name: 'Group with HD',
+          filters: { search: '', mod: 'HD', modMatch: 'contains', anyFun: true, excludedMods: [] },
+        },
+        {
+          name: 'Legacy subset',
+          filters: { search: '', mod: 'ADBR', modMatch: 'exact', excludedMods: [] },
+        },
+        {
+          name: 'Conflict',
+          filters: { search: '', mod: 'BR', modMatch: 'exact', anyFun: true, excludedMods: [] },
+        },
+        {
+          name: 'Exclude HD',
+          filters: { search: '', mod: 'HD', modMatch: 'exclude', anyFun: true, excludedMods: [] },
+        },
+      ]),
+    ),
+  );
+  await start(page);
+  await button(page, 'Try sample').click();
+  await button(page, 'Saved searches').click();
+  await button(page, 'Group with HD').click();
+  await button(page, 'Filters').click();
+  const strict = button(page, 'Strict match');
+  const hd = button(page, 'HD');
+  await expect(strict).toBeDisabled();
+  await expect(button(page, 'No Mod')).toBeDisabled();
+  await expect(hd).toHaveAttribute('aria-pressed', 'true');
+  await button(page, 'HR').press('Space');
+  await expect(strict).toBeDisabled();
+  await button(page, 'Clear Fun mods').press('Enter');
+  await expect(button(page, 'Includes mod')).toBeFocused();
+  await strict.press('Space');
+  await expect(hd).toHaveAttribute('aria-pressed', 'true');
+  await expect(button(page, 'HR')).toHaveAttribute('aria-pressed', 'true');
+  await button(page, 'Done').click();
+  await button(page, 'Saved searches').click();
+  await button(page, 'Group with HD').click();
+  await button(page, 'Saved searches').click();
+  await button(page, 'Legacy subset').click();
+  await button(page, 'Filters').click();
+  await expect(strict).toBeEnabled();
+  await expect(strict).toHaveAttribute('aria-pressed', 'true');
+  await expect(button(page, 'AD')).toHaveAttribute('aria-pressed', 'true');
+  await expect(button(page, 'BR')).toHaveAttribute('aria-pressed', 'true');
+  for (const name of ['Conflict', 'Exclude HD']) {
+    await button(page, 'Done').click();
+    await button(page, 'Saved searches').click();
+    await button(page, name).click();
+    await button(page, 'Filters').click();
+    await expect(strict).toHaveCount(0);
+    await button(page, 'Clear Fun mods').press('Space');
+    await expect(page.getByRole('searchbox', { name: 'Search scores' })).toBeFocused();
+    if (name === 'Conflict') {
+      await expect(strict).toHaveAttribute('aria-pressed', 'true');
+      await expect(button(page, 'BR')).toHaveAttribute('aria-pressed', 'true');
+    } else {
+      await expect(button(page, 'Clear excluded mods')).toBeVisible();
+    }
+  }
+});
+
 test('toolbox · source aliases, filters, saved search and CSV', async ({ page }) => {
   await start(page);
   await button(page, 'Try sample').click();
