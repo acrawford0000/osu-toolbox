@@ -1,6 +1,8 @@
 <script lang="ts">
   import {
+    AssetTile,
     Button,
+    Modal,
     Layout,
     MediaControl,
     Note,
@@ -10,7 +12,8 @@
     Panel,
   } from '@osu-toolbox/ui';
   import { cssColor, readLegacy } from '@osu-toolbox/module-replay-viewer/studio';
-  import { patchIni, setText, readText } from './draft';
+  import { imageUrl, patchIni, setText, readText, type Draft } from './draft';
+  import { cursorSet } from './cursor-set';
   import { hdStats, removeHD } from './optimize';
   import { instantFade, tintArtwork } from './artwork';
   import type { Studio } from './studio.svelte';
@@ -50,6 +53,33 @@
   let tint = $state('#ff77aa');
   let cursors = $derived(Object.keys(d.files).filter((f) => /^cursor(?:@2x)?\.png$/i.test(f)));
   let confirmed = $state('');
+  let generate = $state<HTMLButtonElement | null>(null);
+  let contrast = $state('');
+  let review = $state.raw<{
+    draft: Draft;
+    color: string;
+    folders: string[];
+    set: Awaited<ReturnType<typeof cursorSet>>;
+  }>();
+  const current = $derived(
+    review && review.draft === d && review.color === tint && review.folders === s.folders.empty,
+  );
+  async function previewSet() {
+    const draft = d,
+      color = tint,
+      folders = s.folders.empty;
+    const set = await cursorSet(draft.files, color, folders);
+    if (draft !== s.draft || color !== tint || folders !== s.folders.empty)
+      throw Error('The skin or cursor color changed. Preview the set again.');
+    contrast = '';
+    review = { draft, color, folders, set };
+  }
+  function applySet() {
+    if (s.busy || !review || !current) return;
+    s.edit(review.set.next);
+    review = undefined;
+    s.notice = 'Applied the cursor set to the working copy. Undo restores the previous files.';
+  }
   function put(section: string, key: string, v: string) {
     if (ini === null) return;
     s.edit(
@@ -151,15 +181,24 @@
               (v) => put('General', 'CursorTrailRotate', v ? '1' : '0')
             }
           />
+          <MediaControl label="Cursor tint" sample={s.bridge?.sample} bind:value={tint} />
+          <Button
+            bind:ref={generate}
+            disabled={s.busy}
+            variant="outline"
+            onclick={() => s.run(previewSet)}
+          >
+            Preview cursor set
+          </Button>
+          <Note>Generate a matching cursor, center dot and trail at 1× and 2×.</Note>
           {#if cursors.length}
-            <MediaControl label="Cursor tint" sample={s.bridge?.sample} bind:value={tint} />
             <Button disabled={s.busy} onclick={() => s.run(() => run('cursor'))}>
               Tint cursor PNGs
             </Button>
             <Note>
               Recolors the cursor artwork in this working copy. Undo restores both densities.
             </Note>
-          {:else}<Note>Add cursor.png to tint its pixels.</Note>{/if}
+          {/if}
         </Layout>
       </Layout>
     {:else if kind === 'mania'}
@@ -239,3 +278,57 @@
     {/if}
   </Panel>
 {/if}
+
+<Modal
+  bind:open={
+    () => !!review,
+    (value) => {
+      if (!value) review = undefined;
+    }
+  }
+  title="Matching cursor set"
+  description="Review generated artwork and any files it will replace."
+  returnFocus={() => generate}
+>
+  {#if review}
+    {@const replacements = review.set.previews.filter((item) => item.replace).length}
+    <Layout kind="inset">
+      <Note>
+        {review.draft.name} · {review.color} · Click a preview or press Space to change its background.
+      </Note>
+      <Layout kind="duo">
+        {#each review.set.previews as item (item.name)}
+          <AssetTile
+            compact
+            label={item.name}
+            detail={(item.replace ? 'Replace' : 'New') +
+              ' · ' +
+              item.side +
+              ' × ' +
+              item.side +
+              ' px'}
+            src={imageUrl(item.name, review.set.next[item.name]!)}
+            active={contrast === item.name}
+            alternate={contrast === item.name}
+            onclick={() => (contrast = contrast === item.name ? '' : item.name)}
+          />
+        {/each}
+      </Layout>
+      {#if review.set.center}
+        <Note>Studio will also set CursorCentre to 1 in skin.ini to center the artwork.</Note>
+      {/if}
+      <Note>
+        {6 - replacements} new PNGs · {replacements}
+        {replacements === 1 ? 'replacement' : 'replacements'}
+        in this working copy. Undo restores the previous files together.
+      </Note>
+      {#if !current}<Note live>The skin or color changed. Close and preview again.</Note>{/if}
+      <Layout kind="actions">
+        <Button variant="ghost" onclick={() => (review = undefined)}>Cancel</Button>
+        <Button disabled={s.busy || !current} onclick={applySet}>
+          {replacements ? 'Confirm replacements' : 'Apply cursor set'}
+        </Button>
+      </Layout>
+    </Layout>
+  {/if}
+</Modal>

@@ -108,6 +108,12 @@ Right-click the current image or choose **Resize & edit frames**. A static selec
 
 Use **Skin controls** under the preview or on the text editor page for combo colors, cursor, lane widths, scroll direction and cleanup. Width snapping rounds to four pixels. Preview the same key count as the edited section. The desktop dropper uses the host's native sampler. Cursor tint multiplies PNG channels and preserves alpha. The default sound reference uses an available Default source or a clearly identified synthesized cue. Original game sounds are not bundled.
 
+### Generate a matching cursor set
+
+In **Combo colors & cursor**, choose **Cursor tint** and **Preview cursor set**. Studio draws a ring, center dot and fading trail at 1× and 2×, even in an empty skin. Click a preview or press Space to check it against a contrasting background. Review the six filenames, dimensions and replacement count. If the old cursor uses a corner origin, the preview also lists the change to `CursorCentre: 1` in `skin.ini`.
+
+**Apply cursor set** or **Confirm replacements** updates the working copy. **Undo** restores all six slots and the previous cursor origin together. The generated PNGs carry the chosen color into an export. Generating again draws each sprite from scratch. Existing filenames keep their capitalization. Duplicate, numbered or non-PNG variants must be moved aside first. A conflicting folder also blocks the whole change. Files in backup folders and inactive artwork stay untouched.
+
 Lazer scenes read the corresponding HUD, Playfield, SongSelect and Results JSON. Click a handle to select, drag to position, or double-click to open the collapsible inspector. Snapping and display grids are optional. Changing the preview ratio leaves native coordinates and anchors intact. Menu screens and grades use representative data and fonts can fall back locally. **Examples** explains overlay recipes. See [linked playback](replay-viewer.md#linked-windows) for audio routing. Without a popout Studio pauses on exit and releases decoded skin, song and source index caches after 25 seconds. It retains the editing session, compressed working files, Undo, map and playback position.
 
 ### Live stage workflow

@@ -161,6 +161,12 @@ async function setup(page: Page, colorScheme: 'light' | 'dark' = 'dark') {
               return;
             }
             case 'studio_import':
+              if (sessionStorage.getItem('cursorFixture'))
+                return {
+                  'skin.ini': btoa('[General]\nName: Sky\nVersion: latest\nCursorCentre: 0'),
+                  'Cursor@2x.PNG': files['cursor.png'],
+                  'Backups/cursor.png': files['cursor.png'],
+                };
               if (localStorage.getItem('delayImport'))
                 await new Promise<void>((resolve) => {
                   Object.assign(window, { completeImport: resolve });
@@ -1590,6 +1596,123 @@ test('working skin opens help and browses folders', async ({ page }) => {
   await button(page, 'Undo').click();
   await expect(button(page, 'Rename skin.ini')).toBeVisible();
   await expect(button(page, 'Skin.ini/')).toHaveCount(0);
+});
+
+test('cursor set previews six matching PNGs, protects folders and applies as one edit', async ({
+  page,
+}) => {
+  await setup(page);
+  await page.goto(studioUrl);
+  await create(page, 'stable', 'Orbit');
+  await button(page, 'Folders').click();
+  await button(page, 'New folder').click();
+  await page.getByRole('dialog').getByLabel('Name', { exact: true }).fill('CURSOR.PNG');
+  await button(page, 'Confirm').click();
+  const editor = page
+    .getByRole('navigation', { name: 'Sections' })
+    .getByRole('button', { name: 'skin.ini' });
+  await editor.click();
+  const preview = button(page, 'Preview cursor set');
+  await preview.click();
+  await expect(page.getByText('A file blocks this folder.')).toBeVisible();
+  await button(page, 'Folders').click();
+  await button(page, 'Rename CURSOR.PNG/').click();
+  await page.getByRole('dialog').getByLabel('Name', { exact: true }).fill('Backup');
+  await button(page, 'Confirm').click();
+  await editor.click();
+  await page.getByLabel('Cursor tint', { exact: true }).fill('#00ff00');
+  await preview.press('Enter');
+  const dialog = page.getByRole('dialog', { name: 'Matching cursor set' });
+  await expect(dialog.getByText(/^New · /)).toHaveCount(6);
+  const tile = dialog.getByRole('button', { name: /^cursor\.png/ });
+  const background = () =>
+    tile.locator('img').evaluate((img) => getComputedStyle(img.parentElement!).backgroundColor);
+  const original = await background();
+  await tile.press('Space');
+  await expect(tile).toHaveAttribute('aria-pressed', 'true');
+  await expect.poll(background).not.toBe(original);
+  await capture(page, 'cursor-set-dark');
+  await page.keyboard.press('Escape');
+  await expect(preview).toBeFocused();
+  await expect(button(page, 'Tint cursor PNGs')).toHaveCount(0);
+  await preview.click();
+  await button(page, 'Apply cursor set').click();
+  await expect(preview).toBeFocused();
+  await expect(button(page, 'Tint cursor PNGs')).toBeVisible();
+  await button(page, 'Export skin').click();
+  await button(page, 'Export .osk').click();
+  await expect(page.getByText('Skin archive exported.')).toBeVisible();
+  const result = await page.evaluate(async () => {
+    const files: Record<string, string> = JSON.parse(localStorage.getItem('exported')!);
+    const images: Record<string, (number | boolean)[]> = {};
+    for (const [name, data] of Object.entries(files)) {
+      if (!name.endsWith('.png')) continue;
+      const png = new Blob([Uint8Array.from(atob(data), (c) => c.charCodeAt(0))], {
+        type: 'image/png',
+      });
+      const bitmap = await createImageBitmap(png);
+      const { width, height } = bitmap;
+      const ctx = new OffscreenCanvas(width, height).getContext('2d')!;
+      ctx.drawImage(bitmap, 0, 0);
+      bitmap.close();
+      const rgba = ctx.getImageData(0, 0, width, height).data;
+      const green = rgba.some(
+        (v, i) =>
+          i % 4 === 0 && v === 0 && rgba[i + 1] === 255 && rgba[i + 2] === 0 && rgba[i + 3]! > 100,
+      );
+      images[name] = [width, height, green, rgba[3] === 0];
+    }
+    return images;
+  });
+  expect(result).toEqual({
+    'cursor.png': [40, 40, true, true],
+    'cursor@2x.png': [80, 80, true, true],
+    'cursormiddle.png': [12, 12, true, true],
+    'cursormiddle@2x.png': [24, 24, true, true],
+    'cursortrail.png': [24, 24, true, true],
+    'cursortrail@2x.png': [48, 48, true, true],
+  });
+  await button(page, 'Undo').click();
+  await button(page, 'Folders').click();
+  await expect(button(page, 'Backup/')).toBeVisible();
+  await expect(page.getByRole('button', { name: /^Rename cursor/ })).toHaveCount(0);
+});
+
+test('cursor set reviews mixed-case replacements and centering before one Undo', async ({
+  page,
+}) => {
+  await setup(page, 'light');
+  await page.goto(studioUrl);
+  await page.evaluate(() => sessionStorage.setItem('cursorFixture', 'hd'));
+  await page.getByRole('button', { name: /^Sky · Nori · osu!lazer/ }).click();
+  await button(page, 'skin.ini').click();
+  await page.setViewportSize({ width: 660, height: 730 });
+  const preview = button(page, 'Preview cursor set');
+  const ini = page.getByLabel('skin.ini source');
+  await preview.click();
+  const dialog = page.getByRole('dialog', { name: 'Matching cursor set' });
+  await expect(dialog.getByRole('button', { name: /Cursor@2x.PNG Replace/ })).toBeVisible();
+  await expect(dialog).toContainText('set CursorCentre to 1');
+  await expect(dialog).toContainText('5 new PNGs · 1 replacement');
+  await capture(page, 'cursor-set-light');
+  await dialog.getByRole('button', { name: 'Cancel' }).click();
+  await expect(preview).toBeFocused();
+  await expect(ini).toHaveValue(/CursorCentre: 0/);
+  await preview.click();
+  await button(page, 'Confirm replacements').click();
+  await expect(ini).toHaveValue(/CursorCentre: 1/);
+  await button(page, 'Undo').click();
+  await expect(ini).toHaveValue(/CursorCentre: 0/);
+  await button(page, 'Export skin').click();
+  await button(page, 'Export .osk').click();
+  await expect(page.getByText('Skin archive exported.')).toBeVisible();
+  const files = await page.evaluate(() => JSON.parse(localStorage.getItem('exported')!));
+  expect(
+    Object.keys(files)
+      .filter((name) => /cursor/i.test(name))
+      .sort(),
+  ).toEqual(['Backups/cursor.png', 'Cursor@2x.PNG']);
+  expect(files['Cursor@2x.PNG']).toBe(files['Backups/cursor.png']);
 });
 
 test('folder images open matching pixels from both panes and recover from viewer failure', async ({

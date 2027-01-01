@@ -14,6 +14,8 @@ The approved workspace now adds Player Info and Current Map Info from the lazer 
 
 **Vector artwork** A bounded static SVG subset uses the [existing replacement workflow](../skin-studio.md#convert-svg-artwork). Only generated PNG data enters Toolbox uploads. Browser checks cover unsupported inputs, pixel bounds, empty artwork, two uploads with the same name, persistence and complete slot Undo. Pixel checks also cover numeric RGB and RGBA plus nested translation, rotation, scaling and matrix transforms. Platform WebViews and file pickers remain unverified. Complex paints and embedded content stay outside the static subset. Reusable themes need a separate design and storage review.
 
+**Matching artwork** The existing Combo colors & cursor controls generate a ring, dot and fading trail at both densities. The browser fixtures check six exported PNGs, a folder collision, keyboard focus, cancellation, mixed-case replacements and CursorCentre recovery in one Undo. Native cursor appearance in each game remains unverified. Generation bakes the chosen color into this set. Persistent themes and per-element bindings still require design and storage review.
+
 ### Editor precision
 
 Keep the approved A editor. B playtest is the second choice for unobstructed viewing. C remains the separate comparison workflow. This fixes the existing controls and geometry within those views. Window shortcuts and the Workspace button share confirmed host state. Keep the exit action in its own sticky row after both host reviews found that a floating exit obscured Properties. Entering fullscreen keeps the editor mounted.
