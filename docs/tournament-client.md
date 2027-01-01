@@ -10,6 +10,12 @@ Open **Create → Tournament Client** in [Toolbox](toolbox.md). You can run a se
 4. **Undo last** returns a result to the inputs. Confirm replacement of an existing draft. **Correct** edits an older result and recalculates the series, including later map numbers. A change that would leave games after a win is blocked. Undo later results first.
 5. The first team to the displayed target wins. Recording stops until a correction or undo reopens the series. **New match** clears this match after confirmation, including the audience view. The layout stays selected.
 
+### Download recorded results
+
+After recording a map, choose **Download results (JSON)** in **Results**. The file contains the format, team names and series points, winner and recorded maps in play order. Each score pair follows the displayed team order, even after swapping sides. A tied map has no winner and keeps its map number for the replay. The series winner stays empty until a team wins.
+
+You can download while paused, offline or after the series ends. The file reflects the results visible in this window, including corrections and unsaved results. Check the warning if another window changed the save. The file excludes drafts, player links, lobby data, capture settings and broadcast layouts.
+
 ## Show the score
 
 Choose **Open scoreboard** to open a borderless 1920 × 1080 desktop window. Keep it windowed for exact pixels and use **Close scoreboard** in the operator desk to dismiss it. Capture the separate scoreboard window with [Window Capture](https://obsproject.com/kb/window-capture-sources). Use F11 or Alt+Enter for fullscreen. Horizontal shows paired sides, Stacked uses rows and Score strip puts a short overlay at the top for cropping. The strip is opaque. The window has no controls or private draft fields. Change Layout or the shared theme during play. The linked window updates automatically, even during intermission.

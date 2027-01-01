@@ -120,7 +120,8 @@ See the [search behavior plan](docs/search.md) for supported scopes, owners and 
 
 ## Tournament Client
 
-- [ ] Evaluate confirmed warmups and local results export. Verify native capture on shipping platforms before release.
+- [x] [Download confirmed match results locally](docs/tournament-client.md#download-recorded-results) as JSON, excluding private drafts.
+- [ ] Decide whether confirmed warmups belong in history and exports. Verify native result downloads and capture on shipping platforms before release.
 
 ### Lobby and match setup
 

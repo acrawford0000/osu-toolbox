@@ -50,6 +50,8 @@ User delegated choice explicitly, without waiting for approval. Reviewed fiction
 
 ## Acceptance
 
+Toolbox exports a local JSON report from recorded map results only. Keep scores ordered by displayed teams, ties in play order and winner names current after corrections. A storage conflict uses the visible copy and warns beside the download. Browser checks cover offline intermission, swapped sides, a tie, a corrected winner, draft exclusion and narrow layout. Verify download handling in packaged WebViews. Warmup logging remains open pending a decision on retention, correction and inclusion in results. Existing scoring counts each recorded non-tie toward the series.
+
 - [Guide](../tournament-client.md) and [both-host tests](../../tests/tournament-client.spec.ts). Browser runs passed offline scoring, side changes, zero and tie handling, pause and reload, correction, clean output and theme updates, Back, corrupted saves, 390 px wrapping and grouped Home cards. Independent model probe covered 384 awarded rounds. All nine launcher assets reviewed.
 - Workflow and component reviews prompted stale-save checks, focus recovery, map-aware correction labels and session isolation. Visual review confirmed A in both hosts and prompted a narrow-table scroll hint. Backend review prompted UUID validation, fullscreen and connection expiry. No imported Rust or direct API calls.
 - Builds and focused checks belong to this worktree. Cross-platform native capture, full verification and release belong to integration. Generated Toolbox icon and empty updater feed are provisional.
