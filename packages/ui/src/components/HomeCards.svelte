@@ -59,6 +59,14 @@
       .sort((a, b) => a.title.localeCompare(b.title)),
   );
 
+  function clearSearch() {
+    onclear();
+    document
+      .getElementById(launcherId)
+      ?.querySelector<HTMLInputElement>('input[type="search"]')
+      ?.focus();
+  }
+
   function keydown(event: KeyboardEvent) {
     const target = event.target;
     const launcher = document.getElementById(launcherId);
@@ -73,9 +81,16 @@
       !(target instanceof HTMLElement) ||
       (target !== document.body && target.id !== 'main' && !launcher.contains(target)) ||
       document.querySelector('[role="dialog"][data-state="open"]') ||
-      target.closest('input,select,textarea,[contenteditable],[role="dialog"]')
+      target.closest('select,textarea,[contenteditable],[role="dialog"]')
     )
       return;
+
+    if (event.key === 'Escape' && query) {
+      event.preventDefault();
+      clearSearch();
+      return;
+    }
+    if (target instanceof HTMLInputElement) return;
 
     if (layout === 'shortcuts' && /^[1-4]$/.test(event.key)) {
       const shortcut = launcher.querySelector<HTMLAnchorElement>(
@@ -174,7 +189,7 @@
   {#if !visible.length}
     <StateView title="No apps found">
       {#snippet action()}
-        <Button variant="outline" onclick={onclear}>Clear search</Button>
+        <Button variant="outline" onclick={clearSearch}>Clear search</Button>
       {/snippet}
     </StateView>
   {:else if layout === 'cards'}

@@ -385,6 +385,36 @@ test('Home · broken preferences recover and the picker still works with blocked
   await expectCatalog(page);
 });
 
+test('Home · card layouts recover keyboard focus without clearing other choices', async ({
+  page,
+}) => {
+  await page.goto(url);
+  const search = page.getByRole('searchbox', { name: 'Find an app or task' });
+  for (const mode of ['groups', 'cards', 'shortcuts']) {
+    await layout(page, mode);
+    if (mode === 'groups') await button(page, 'Collapse all').click();
+    await search.fill('no-matching-app');
+    await button(page, 'Clear search').press('Enter');
+    await expect(search).toBeFocused();
+    await expect(search).toHaveValue('');
+    await search.fill('replay viewer');
+    if (mode === 'shortcuts') {
+      await button(page, 'Edit shortcuts').click();
+      await page.keyboard.press('Escape');
+      await expect(search).toHaveValue('replay viewer');
+      await expect(button(page, 'Edit shortcuts')).toBeFocused();
+    }
+    await button(page, 'Clear find an app or task').press('Escape');
+    await expect(search).toHaveValue('');
+    await expect(search).toBeFocused();
+    if (mode === 'groups') {
+      await expect(button(page, 'Expand all')).toBeVisible();
+      await page.getByRole('button', { name: /^All apps/ }).click();
+    }
+    await expectCatalog(page);
+  }
+});
+
 test('Home · tasks match across layouts and survive a trip through an app', async ({ page }) => {
   await page.goto(url);
   const search = page.getByRole('searchbox', { name: 'Find an app or task' });

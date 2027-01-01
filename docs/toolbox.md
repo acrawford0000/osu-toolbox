@@ -19,6 +19,8 @@ The carousel is the default. Under **Global Settings → Home layout** choose on
 
 All four layouts search the same names, task groups, captions, summaries and descriptions. Press **/** to search. Words can match different fields in any order. For example, **embed markdown** finds Stats Signature in every layout.
 
+On cards and shortcuts, **Escape** clears the search and returns focus to the search box. If nothing matches, **Clear search** does the same. A search temporarily expands matching groups. Clearing it restores the groups you had open. Choose **All apps** to expand every group.
+
 The layout, favorites and shortcuts are stored on this device. If local storage is unavailable, changes apply for the current window. Back to Toolbox restores the launcher without clearing an open app’s session. Opening a replay from a filtered app keeps the original launcher search and selection. Back and Forward revisit individual launcher searches and scroll positions in the current window. Reopening an app from Home continues its latest session.
 
 ## Global Settings
