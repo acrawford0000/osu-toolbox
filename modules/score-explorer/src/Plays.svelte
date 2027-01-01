@@ -38,8 +38,19 @@
   const paging = $derived(candidates ?? view);
   const trigger = () => document.getElementById('play-' + view.cardId);
   onMount(() => {
-    if (!candidates) return;
     const current = view;
+    if (!candidates) {
+      const id = current.replayReturnId;
+      if (!id) return;
+      current.replayReturnId = '';
+      // Let the launcher restore the route first. The Inspect control stays
+      // present even when the local replay status is being rechecked.
+      const frame = requestAnimationFrame(() => {
+        if (current === view && !current.details && current.cardId === id)
+          trigger()?.focus({ preventScroll: true });
+      });
+      return () => cancelAnimationFrame(frame);
+    }
     current.showNearby(candidates);
     return () => current.showNearby();
   });
@@ -94,29 +105,26 @@
 
 <svelte:window onkeydown={onkey} />
 {#snippet replay(s: Score)}
-  {#if candidates && view.local.includes(s.id) && watch?.()}
-    <Button
-      variant="secondary"
-      size="sm"
-      aria-label={'View replay for ' + songTitle(s)}
-      disabled={view.busy}
-      onclick={() => {
-        view.cardId = s.id;
-        watch()?.(s.id);
-      }}
-    >
-      <Icon name="CirclePlay" size={14} />View Replay
-    </Button>
+  {#if view.local.includes(s.id) && watch?.()}
+    <Layout kind="line">
+      <Button
+        variant="secondary"
+        size={candidates ? 'sm' : 'icon-sm'}
+        title="View replay"
+        aria-label={'View replay for ' + songTitle(s)}
+        disabled={view.busy}
+        onclick={() => {
+          view.cardId = s.id;
+          if (!candidates) view.replayReturnId = s.id;
+          watch()?.(s.id);
+        }}
+      >
+        <Icon name="CirclePlay" size={14} />{#if candidates}View Replay{/if}
+      </Button>
+      {#if !candidates}{@render saveReplay(s, true)}{/if}
+    </Layout>
   {:else if view.local.includes(s.id)}
-    <Button
-      variant="secondary"
-      size="sm"
-      aria-label={'Export replay for ' + songTitle(s)}
-      disabled={view.busy}
-      onclick={() => view.replay(s.id)}
-    >
-      <Icon name="Download" size={14} />Replay
-    </Button>
+    {@render saveReplay(s, false)}
   {:else}
     <Text size="tiny" tone="muted">
       {view.checking
@@ -128,6 +136,18 @@
             : 'No replay'}
     </Text>
   {/if}
+{/snippet}
+{#snippet saveReplay(s: Score, compact: boolean)}
+  <Button
+    variant={compact ? 'outline' : 'secondary'}
+    size={compact ? 'icon-sm' : 'sm'}
+    title="Export replay"
+    aria-label={'Export replay for ' + songTitle(s)}
+    disabled={view.busy}
+    onclick={() => view.replay(s.id)}
+  >
+    <Icon name="Download" size={14} />{#if !compact}Replay{/if}
+  </Button>
 {/snippet}
 {#snippet page()}
   {#if result}<Pager

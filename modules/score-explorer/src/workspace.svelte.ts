@@ -79,6 +79,8 @@ export class Workspace {
   detailNotice = $state('');
   historyError = $state(false);
   selectedId = $state('');
+  // Consumed once when the results remount after a local replay handoff.
+  replayReturnId = '';
   nearbyPage = $state.raw<NearbyPage>();
   nearbyId = $state('');
   get playPage() {

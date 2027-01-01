@@ -6,6 +6,8 @@
 
 ## Tauri background checks
 
+Cards and table rows share the existing local replay availability check and Toolbox viewer callback. The offline fixture verifies a specific score ID, separate export, keyboard return to Inspect, the retained query and compact card fit. It stops at the viewer request, without exercising playback.
+
 The performance settings retain a one-way switch for legacy rosu-pp histories. The keyboard fixture switches a managed history to Lazer 2026 and checks player retention. Shared imports, caches and CLI comparison paths keep both engines.
 
 The [Fun mods filter](../search.md#mod-filters) keeps individual controls under More mods. The synthetic saved-search check covers keyboard clearing of a supplied group, retaining HD, applying an older Strict subset and recovering conflicting conditions or exclusions. Group activation remains a separate UI decision.
