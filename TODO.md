@@ -113,13 +113,10 @@ See the [search behavior plan](docs/search.md) for supported scopes, owners and 
 
 ### Playback and comparison
 
-- [x] Make the [main single-player timeline](docs/replay-viewer.md) a difficulty graph over time, preserving seeking and timing markers.
 - [ ] Verify the solo expand arrow restores window bounds and maximization on desktop, including a secondary display. Native fullscreen entry, exit and pre-existing fullscreen are covered at the command boundary.
-- [x] Add a remembered **Show timeline in fullscreen** option for solo playback. Use an original compact difficulty graph with elapsed and total time, play/pause, seek, volume and speed. Keep this overlay out of four-replay grids.
 
 ## Tournament Client
 
-- [x] [Download confirmed match results locally](docs/tournament-client.md#download-recorded-results) as JSON, excluding private drafts.
 - [ ] Decide whether confirmed warmups belong in history and exports. Verify native result downloads and capture on shipping platforms before release.
 
 ### Lobby and match setup
@@ -128,8 +125,6 @@ See the [search behavior plan](docs/search.md) for supported scopes, owners and 
 - [ ] Create password-protected multiplayer lobbies for both osu!stable and osu!lazer.
 - [ ] Resolve the lobby beatmap automatically to installed audio and artwork.
 - [ ] Provide dashboard controls for common lobby commands, including invitations, team and slot assignments, ready checks and starting the match.
-- [x] Add [timer presets and a custom timer](docs/tournament-client.md#connect-an-existing-lobby) with an independent match start delay. Lazer uses the connected referee session. Stable prepares commands.
-- [x] Show the same mappool groups in the lobby and stage a beatmap without typing a command or copying an ID.
 - [ ] Rehearse lobby map changes with referee access. Keep the operator’s explicit **Set beatmap** or stable command review step.
 - [ ] Save, export and import named tournament configurations with all maps, best-of rules, skin and broadcast layouts. Keep match results and draft progress separate so the setup can be reused for a new series.
 - [ ] Let operators reopen a saved configuration or automatically load the last one when Tournament Client opens after a Toolbox restart.
