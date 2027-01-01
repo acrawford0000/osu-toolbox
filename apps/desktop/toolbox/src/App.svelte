@@ -23,6 +23,7 @@
     PageHeader,
     AppCarousel,
     HomeCards,
+    Layout,
     animateLaunch,
     SearchField,
     Select,
@@ -60,6 +61,7 @@
   import type { NearbyAward } from '@osu-toolbox/module-score-explorer/model';
   import ScoreExplorer from '@osu-toolbox/module-score-explorer';
   import GlobalSettings from '@osu-toolbox/api-bridge/global';
+  import MirrorSettings from './MirrorSettings.svelte';
   import {
     apps,
     homeLayouts,
@@ -252,11 +254,14 @@
           title="Global Settings"
           description="Manage game folders, updates, your default player, API connection and performance across apps."
         />
-        <Select
-          label="Home layout"
-          options={homeLayouts}
-          bind:value={() => home.layout, (layout) => update({ layout: validLayout(layout) })}
-        />
+        <Layout kind="stackable-field-action">
+          <Select
+            label="Home layout"
+            options={homeLayouts}
+            bind:value={() => home.layout, (layout) => update({ layout: validLayout(layout) })}
+          />
+          {#if isTauri()}<MirrorSettings />{/if}
+        </Layout>
         {#if !saved}<Note>
             Changes to Home apply only in this window because local storage is unavailable.
           </Note>{/if}

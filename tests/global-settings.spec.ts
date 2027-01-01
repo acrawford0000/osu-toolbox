@@ -5,8 +5,26 @@ const explorer = toolbox + '#score-explorer';
 const chart = toolbox + '#chart';
 const button = (p: Page, name: string) => p.getByRole('button', { name, exact: true });
 
+function deferredMirrorRequest() {
+  let resolve!: () => void;
+  const promise = new Promise<void>((done) => (resolve = done));
+  return { promise, resolve };
+}
+
+const catalog = [
+  { id: 'nekoha', label: 'Nekoha', limit: null },
+  { id: 'osuDirect', label: 'osu.direct', limit: '120 req/min, 8 GiB/day' },
+  { id: 'nerinyan', label: 'Nerinyan', limit: null },
+  { id: 'sayobot', label: 'Sayobot', limit: null },
+  { id: 'beatconnect', label: 'Beatconnect', limit: null },
+  { id: 'osudl', label: 'osu!dl', limit: null },
+  { id: 'catboy', label: 'catboy.best', limit: '60 downloads/min' },
+  { id: 'hinamizawa', label: 'Hinamizawa', limit: null },
+];
 async function desktop(context: BrowserContext, installed = false) {
   const model = {
+    mirrors: { fallback: true, providers: catalog.map(({ id }) => ({ id, enabled: true })) },
+    mirrorWait: undefined as Promise<void> | undefined,
     username: '',
     failRead: false,
     failSave: false,
@@ -37,6 +55,21 @@ async function desktop(context: BrowserContext, installed = false) {
         songsPath: null,
       };
       switch (name) {
+        case 'beatmap_mirrors': {
+          const change = args.change as {
+            previous: typeof model.mirrors;
+            next: typeof model.mirrors;
+          } | null;
+          const settings = model.mirrors;
+          await model.mirrorWait;
+          if (change) {
+            if (JSON.stringify(change.previous) !== JSON.stringify(model.mirrors))
+              throw 'Beatmap mirrors changed in another window. Close and reopen to review them.';
+            if (model.failSave) throw Error('Cannot save now');
+            model.mirrors = change.next;
+          } else if (model.failRead) throw Error('Cannot read now');
+          return { catalog, settings: change?.next ?? settings };
+        }
         case 'plugin:event|listen':
           return 11;
         case 'plugin:event|unlisten':
@@ -195,6 +228,117 @@ async function desktop(context: BrowserContext, installed = false) {
   });
   return model;
 }
+
+test('Toolbox keeps mirror edits local until saved and restores keyboard focus', async ({
+  context,
+  page,
+}, info) => {
+  const model = await desktop(context);
+  await page.goto(toolbox + '#api');
+  const trigger = button(page, 'Beatmap mirrors');
+  const calls = () => model.calls.filter((c) => c.name === 'beatmap_mirrors');
+  const dialog = page.getByRole('dialog', { name: 'Beatmap mirrors' });
+  const source = (name: string) => dialog.getByRole('checkbox', { name, exact: true });
+  const fallback = source('Try other enabled mirrors in order');
+  const original = structuredClone(model.mirrors);
+  await trigger.press('Enter');
+  await expect(dialog.getByText(/First choice · Nekoha/)).toBeVisible();
+  await expect(dialog.getByText('120 req/min, 8 GiB/day')).toBeVisible();
+  await expect(button(page, 'Save mirrors')).toBeDisabled();
+  await button(page, 'Move osu.direct up').press('Enter');
+  await expect(button(page, 'Move osu.direct down')).toBeFocused();
+  await expect(dialog.getByText(/First choice · osu.direct/)).toBeVisible();
+  await fallback.press('Space');
+  await expect(dialog.getByText(/Only source · osu.direct/)).toBeVisible();
+  await source('Nekoha').press('Space');
+  await page.screenshot({ path: info.outputPath('mirror-order.png'), animations: 'disabled' });
+  await page.keyboard.press('Escape');
+  await expect(trigger).toBeFocused();
+  expect(calls()).toHaveLength(1);
+  await page.setViewportSize({ width: 320, height: 720 });
+  await trigger.press('Enter');
+  await expect(fallback).toBeChecked();
+  await expect(source('Nekoha')).toBeChecked();
+  await button(page, 'Move Nerinyan up').press('Enter');
+  await expect(button(page, 'Move Nerinyan up')).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(button(page, 'Move Nerinyan down')).toBeFocused();
+  for (const { label } of catalog) await source(label).press('Space');
+  await button(page, 'Save mirrors').focus();
+  await expect(dialog.getByText(/All mirrors are off/)).toBeInViewport({ ratio: 1 });
+  expect(await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+  await page.screenshot({ path: info.outputPath('mirror-off.png'), animations: 'disabled' });
+  await source('Nerinyan').press('Space');
+  await fallback.press('Space');
+  const save = button(page, 'Save mirrors');
+  model.failSave = true;
+  await save.press('Enter');
+  await expect(dialog.getByRole('alert')).toContainText(/save/i);
+  await expect(dialog.getByRole('alert')).toBeInViewport({ ratio: 1 });
+  await expect(save).toBeInViewport({ ratio: 1 });
+  await expect(source('Nekoha')).not.toBeChecked();
+  expect(model.mirrors).toEqual(original);
+  model.failSave = false;
+  const pending = deferredMirrorRequest();
+  model.mirrorWait = pending.promise;
+  await save.press('Enter');
+  await expect(button(page, 'Saving…')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(dialog).toBeVisible();
+  pending.resolve();
+  await expect(trigger).toBeFocused();
+  expect(calls().at(-1)?.args).toEqual({ change: { previous: original, next: model.mirrors } });
+  expect(model.mirrors).toEqual({
+    fallback: false,
+    providers: [
+      { id: 'nerinyan', enabled: true },
+      { id: 'nekoha', enabled: false },
+      { id: 'osuDirect', enabled: false },
+      ...catalog.slice(3).map(({ id }) => ({ id, enabled: false })),
+    ],
+  });
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await page.getByRole('link', { name: 'Back to Toolbox' }).click();
+  await page.getByRole('link', { name: 'Global Settings' }).click();
+  await trigger.click();
+  await expect(dialog.getByText(/Only source · Nerinyan/)).toBeVisible();
+  await button(page, 'Cancel').click();
+  await expect(trigger).toBeFocused();
+});
+
+test('Toolbox retries mirror reads and ignores a late result after closing', async ({
+  context,
+  page,
+}) => {
+  const model = await desktop(context);
+  await page.goto(toolbox + '#api');
+  const trigger = button(page, 'Beatmap mirrors');
+  const pending = deferredMirrorRequest();
+  model.mirrorWait = pending.promise;
+  await trigger.click();
+  await expect.poll(() => model.calls.some((c) => c.name === 'beatmap_mirrors')).toBe(true);
+  await page.keyboard.press('Escape');
+  await expect(trigger).toBeFocused();
+  model.mirrorWait = undefined;
+  model.failRead = true;
+  await trigger.click();
+  await expect(button(page, 'Retry')).toBeVisible();
+  model.failRead = false;
+  model.mirrors = { ...model.mirrors, fallback: false };
+  await button(page, 'Retry').click();
+  const latest = page.getByText(/Only source · Nekoha/);
+  await expect(latest).toBeVisible();
+  pending.resolve();
+  await button(page, 'Move osu.direct up').click();
+  await expect(page.getByText(/Only source · osu.direct/)).toBeVisible();
+  model.mirrors = { ...model.mirrors, fallback: true };
+  await button(page, 'Save mirrors').click();
+  await expect(page.getByRole('dialog').getByRole('alert')).toContainText('another window');
+  await expect(page.getByText(/Only source · osu.direct/)).toBeVisible();
+  await button(page, 'Cancel').click();
+  await trigger.click();
+  await expect(page.getByText(/First choice · Nekoha/)).toBeVisible();
+});
 
 for (const [host, url, entry] of [
   ['Toolbox', toolbox + '#api', ''],

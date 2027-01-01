@@ -33,6 +33,14 @@ Open **Global Settings → Performance** and select **Show performance overlay**
 
 In Toolbox, **Home layout** sits above the four settings cards. **Game installations** and **App updates** are on the left. On the right, **Default player** shares a card with **osu! API connection** above the **Performance** card. Save a username and manage the API connection independently. Narrow windows stack the cards in keyboard order. Score Explorer puts its score library controls below the shared settings.
 
+### Choose beatmap mirrors
+
+In desktop Toolbox, open **Global Settings → Beatmap mirrors** beside Home layout. Check the providers you want to use and move them up or down in priority order. The first enabled provider gets the first attempt. Turn off **Try other enabled mirrors in order** to use only that provider. The list shows known request limits. A provider may redirect a download or obtain files from another service.
+
+**Save mirrors** applies the order to new and resumed downloads. **Cancel** or Escape discards the draft. If another window saved changes, close the dialog and reopen it to review the latest order. You can turn every mirror off and continue using installed maps. To recover a missing set later, enable a provider, save and retry the job.
+
+These settings cover beatmapset downloads for stable and lazer. Official osu! lookups, viewer-only chart recovery and account settings remain separate. Opening or saving the list does not contact a provider.
+
 ## Preview assets
 
 The launcher uses offline WebP screenshots of the Toolbox apps with fictional fixtures, including on first use. No user screen, library or account information is captured. System follows the effective light or dark palette. The screenshots do not update with changes to a personal library.

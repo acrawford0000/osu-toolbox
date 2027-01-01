@@ -20,22 +20,20 @@ Integration owns full verification and native WebView checks. See the [Toolbox g
 
 ## Beatmap mirror assessment
 
-Use the [score engine queue](../../crates/score-engine/src/download_queue.rs) for both batch recovery and [individual game imports](../../crates/score-engine/src/downloads/bundle.rs). The settings and provider controls below are proposed. They are not available yet.
+The Toolbox host opens [Beatmap mirrors](../../apps/desktop/toolbox/src/MirrorSettings.svelte) beside Home layout. It is available on the desktop Global Settings route. The editor reads on demand and saves an explicit draft using the [shared native registry](../../crates/score-engine/src/downloads/mirrors.rs). The existing four cards and account forms are unchanged.
 
-| Operation                                  | Current owner                                         | What settings can safely offer                                                                   |
-| ------------------------------------------ | ----------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
-| Find a local revision                      | Installed catalog and saved map IDs                   | Always check locally first. No network test is needed.                                           |
-| Resolve an unknown checksum                | [Official client](../shared-api.md) through the queue | Keep the existing account controls separate. Display a missing ID if the account is unavailable. |
-| Fetch a known set                          | Native `osu-downloader` 0.22 queue                    | Expose the first enabled download provider and optional fallback pool. Show limits by provider.  |
-| Search by title or resolve IDs on a mirror | No adapter registered in this workflow                | Hide these actions until an adapter verifies support and handles ambiguous results.              |
+| Operation                                  | Owner                                                 | Scope                                                                                           |
+| ------------------------------------------ | ----------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
+| Find a local revision                      | Installed catalog and saved map IDs                   | Local maps remain usable with every mirror off.                                                 |
+| Resolve an unknown checksum                | [Official client](../shared-api.md) through the queue | Account credentials stay outside the mirror registry.                                           |
+| Fetch a known set                          | Native `osu-downloader` 0.22 queue                    | Eight fixed providers, enabled state, strict order, optional fallback and limits where known.   |
+| Search by title or resolve IDs on a mirror | No adapter registered in this workflow                | Keep these actions unavailable until an adapter verifies support and handles ambiguous results. |
 
-The current primary uses the Nekoha no-video template. The fallback pool uses the pinned library's built-ins except Nekoha, Nzbasic and providers requiring authentication. The queue gives the primary first chance and shares a scheduler across the pool within a batch. It does not promise strict ordering of the remaining providers. A transfer can follow a provider's CDN redirect even when no other mirror was selected.
+[Batch recovery](../../crates/score-engine/src/download_queue.rs) reads the order at start or explicit resume. [Game imports](../../crates/score-engine/src/downloads/bundle.rs) read it when they need a missing set. Both use the same ordered transfers with a shared scheduler within each job. The default starts with the Nekoha no-video template. The remaining anonymous providers retain the previous order. A provider can follow a CDN redirect or use an upstream service. Turning fallback off limits the queue to one enabled provider.
 
-Keep provider identifiers, enabled state, order and fallback preference in shared settings. Resolve identifiers to native adapters when a job starts. If none qualify for that step, show why and leave the job retryable. Never substitute a disabled service. For strict priority beyond the first provider, try each eligible adapter in order while respecting cooldowns, pauses, the existing three-transfer limit and exact revision checks. Changing settings should not restart active work or silently retry failed imports.
+The [loopback tests](../../crates/score-engine/src/downloads_tests.rs) check credential isolation through a redirect, ordered transfers, single-provider rate limits, all-off retry and the three-transfer limit. Registry tests cover stale writes, malformed settings and two temporary profiles. [Browser fixtures](../../tests/global-settings.spec.ts) cover keyboard order, cancelled and delayed loads, stale and failed saves, Home return, and the all-off warning at 320 px. The browser substitutes desktop commands. Native WebView and real service checks remain open.
 
-Make **Test connection** an explicit action. Only offer it where a bounded, documented check is available. Distinguish a reachable service, rate limit, timeout, unsupported operation and missing mapset. A probe must not read account secrets, download an archive or change a job. Keep the approved four-card layout and verify the Performance controls remain reachable at the existing test sizes.
-
-The [loopback tests](../../crates/score-engine/src/downloads_tests.rs) exercise official checksum lookup, a missing set on the primary, a fallback redirect and archive recovery. They check that neither mirror nor the CDN receives the account credentials or the requested checksum. Before enabling preferences, also test disabled and reordered providers, no eligible provider, fallback off, changed settings on resume and connection checks with offline fixtures. Live availability is unverified.
+Only offer **Test connection** for an adapter with a bounded, documented probe. The current download adapters expose no such probe. Keep it explicit, never read account secrets, fetch an archive or change a job. Distinguish a reachable service, rate limit, timeout, unsupported operation and missing mapset with offline fixtures before enabling it.
 
 ## Native Slint migration
 

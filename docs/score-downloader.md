@@ -22,6 +22,8 @@ Toolbox waits up to 45 seconds for the exact map and up to eight seconds for the
 
 Score Explorer checks registered installations after import, at startup and on return. Use Scan scores after the client has finished importing. Saving .osr files alone does not add scores to a game. Rate-limited requests wait and retry. Cancellation keeps completed items.
 
+To choose download sources, open [Beatmap mirrors](toolbox.md#choose-beatmap-mirrors) in Toolbox Global Settings. If every source is disabled, existing maps stay available. Enable one and retry to fetch a missing set.
+
 ## Ownership and checks
 
 The [screen](../modules/score-downloader/src/Program.svelte) owns the workflow. The [queue](../modules/score-downloader/src/queue.svelte.ts) coordinates parallel transfers using the [shared connection](shared-api.md). The [Tauri adapter](../packages/score-bridge/src/managed/downloader.rs) calls the shared services. [Toolbox](../apps/desktop/toolbox/) mounts the module at `#score-downloader`.
