@@ -850,18 +850,24 @@ enum OnlineState {
     RateLimited,
 }
 
-/// Resolve a selected play's official score link without contacting osu!.
+/// Resolve an official score link locally. Only an explicit Open action
+/// hands the native resolver's URL to the system browser.
 ///
 /// # Errors
-/// Rejects unavailable libraries and scores without a usable online ID.
+/// Rejects unavailable libraries, missing online IDs and browser launch failures.
 #[tauri::command]
-pub async fn score_link(window: Window, id: ScoreId) -> Reply<String> {
+pub async fn score_link(window: Window, id: ScoreId, open: Option<bool>) -> Reply<String> {
     library(window, move |profile, _, _| {
         const FAILED: &str = "No score link available. Check that the play has an online score ID.";
         let bytes = profile
             .request(Service::ScoreUrl(&id.0))
             .map_err(safe_error(FAILED))?;
-        serde_json::from_slice(&bytes).map_err(|_| FAILED)
+        let url: String = serde_json::from_slice(&bytes).map_err(|_| FAILED)?;
+        if open == Some(true) {
+            opener::open_browser(url.as_str())
+                .map_err(|_| "Could not open your browser. Try again or use Copy score link.")?;
+        }
+        Ok(url)
     })
     .await
 }

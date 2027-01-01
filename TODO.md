@@ -56,7 +56,7 @@ See the [search behavior plan](docs/search.md) for supported scopes, owners and 
 - [ ] Use the [untagged map breakdown](docs/gameplay-tags.md#check-which-maps-lack-labels) with an authorized representative library to measure low-star prevalence by ruleset. Check independent labels before adjusting classifier thresholds.
 - [ ] Validate compatibility with installed release fixtures across schema versions, profile aliases and unsupported calculator revisions. Compare a complete 61,206-play native launch with the original. Profile worker-based search indexing and paged IPC before increasing bounds.
 - [ ] Expand [gameplay validation](docs/gameplay-benchmark.md) with independent, tagged catch and taiko sets and a fresh mania holdout. Evaluate mode conversions separately before labeling them.
-- [ ] Complete account linking, missing-map recovery and direct score and replay actions beyond [copying the score link](docs/score-explorer.md#compare-attempts). Keep the local workflow available offline.
+- [ ] Complete account linking, missing-map recovery and remaining replay actions. Verify the native browser handoff for [Open score page](docs/score-explorer.md#compare-attempts) on supported systems. Keep local replay and copy actions available offline.
 - [ ] Validate pause, cancellation, resume, partial failures, offline operation, downloads, credentials, privacy and transfer of existing settings before retiring any old path.
 - [ ] Compare native cold startup, idle RAM, scan throughput, time to first results, large-library scrolling, memory and binary size. Use the same fixtures and hardware. Record unsupported behavior and regression thresholds.
 

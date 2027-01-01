@@ -80,7 +80,7 @@
   let trackId = $derived(view.sample ? 'sample:' + s.mapHash : s.mapHash || s.id);
   let playing = $derived(playback.track?.id === trackId && playback.playing);
   let pending = $state(false);
-  let copying = $state(false);
+  let linkAction = $state<'copy' | 'open'>();
   let linkStatus = $state('');
   let failure = $state('');
   let active = true;
@@ -122,14 +122,19 @@
     };
   });
 
-  async function copyScoreLink() {
+  async function scoreLink(action: 'copy' | 'open') {
     const desktop = view.desktop;
-    if (!desktop || copying) return;
-    copying = true;
-    linkStatus = '';
+    const id = s.id;
+    if (!desktop || linkAction || !active || view.details?.id !== id) return;
+    linkAction = action;
+    linkStatus = action === 'open' ? 'Opening score page…' : 'Finding link…';
     try {
-      const url = await desktop.scoreLink(s.id);
-      if (!active || !view.details || view.details.id !== s.id) return;
+      const url = await desktop.scoreLink(id, action);
+      if (!active || view.details?.id !== id) return;
+      if (action === 'open') {
+        linkStatus = 'Score link sent to your browser.';
+        return;
+      }
       try {
         await navigator.clipboard.writeText(url);
         linkStatus = 'Score link copied.';
@@ -137,9 +142,9 @@
         linkStatus = 'Clipboard unavailable. Copy this link manually. ' + url;
       }
     } catch (e) {
-      linkStatus = reason(e);
+      if (active && view.details?.id === id) linkStatus = reason(e);
     } finally {
-      copying = false;
+      linkAction = undefined;
     }
   }
 
@@ -210,8 +215,21 @@
         </Button>
       {/if}
       {#if view.desktop}
-        <Button variant="secondary" size="sm" aria-disabled={copying} onclick={copyScoreLink}>
-          <Icon name="Copy" />{copying ? 'Finding link…' : 'Copy score link'}
+        <Button
+          variant="secondary"
+          size="sm"
+          aria-disabled={!!linkAction}
+          onclick={() => scoreLink('copy')}
+        >
+          <Icon name="Copy" />Copy score link
+        </Button>
+        <Button
+          variant="secondary"
+          size="sm"
+          aria-disabled={!!linkAction}
+          onclick={() => scoreLink('open')}
+        >
+          <Icon name="ExternalLink" />Open score page
         </Button>
         {#if watchReplay?.()}
           <Button
