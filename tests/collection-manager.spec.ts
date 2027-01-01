@@ -163,6 +163,7 @@ async function open(page: Page, hashes = saved) {
                 sort: 'artist' | 'title' | 'difficulty';
                 descending: boolean;
                 search: string;
+                comparisons?: { field: string; operator: string; value: number }[];
                 offset: number;
                 limit: number;
                 installation: string;
@@ -220,6 +221,16 @@ async function open(page: Page, hashes = saved) {
               case 'beatmap_cover':
                 return cover(args.id);
               case 'beatmap_search': {
+                if (args.query.comparisons) {
+                  sessionStorage.basePicker = JSON.stringify(args.query);
+                  if (args.query.search === 'Glass')
+                    return {
+                      total: 1,
+                      unknown: 2,
+                      items: maps.filter((m) => m.title === 'Glass Ocean'),
+                    };
+                  return { total: 0, unknown: 1, items: [] };
+                }
                 const {
                   search = '',
                   offset = 0,
@@ -758,6 +769,36 @@ for (const colorScheme of ['light', 'dark'] as const) {
     await expect(button(page, 'Select 6 · Blue Hour')).toBeVisible();
   });
 }
+test('toolbox · installed map picker scopes base comparisons without changing the draft', async ({
+  page,
+}) => {
+  await open(page);
+  await button(page, 'Add beatmap').click();
+  const query = page.getByLabel('Search beatmaps', { exact: true });
+  await query.fill('Glass sr>=5 ar<10');
+  await expect(page.getByText(/2 skipped for missing base/)).toBeVisible();
+  await expect(button(page, 'Add Glass Ocean')).toBeVisible();
+  await page.getByLabel('Sort beatmaps', { exact: true }).selectOption('artist');
+  await expect
+    .poll(() => page.evaluate(() => JSON.parse(sessionStorage.basePicker)))
+    .toMatchObject({
+      search: 'Glass',
+      comparisons: [
+        { field: 'stars', operator: '>=', value: 5 },
+        { field: 'ar', operator: '<', value: 10 },
+      ],
+      sort: 'artist',
+      offset: 0,
+    });
+  await query.fill('stars!=5');
+  await expect(page.getByText(/1 skipped for missing base/)).toBeVisible();
+  await expect(button(page, 'Add Glass Ocean')).toHaveCount(0);
+  await query.clear();
+  await expect(button(page, 'Add Glass Ocean')).toBeEnabled();
+  await expect(page.getByText(/skipped for missing base/)).toHaveCount(0);
+  await expect(button(page, 'Select 6 · Blue Hour')).toBeVisible();
+});
+
 test('collect, play, preview and recover exact revisions', async ({ page }) => {
   await open(page);
   const select = (position: number, title: string) =>

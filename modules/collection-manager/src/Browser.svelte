@@ -14,6 +14,7 @@
     StateView,
   } from '@osu-toolbox/ui';
   import type { Session } from './session.svelte';
+  import { parsePlayedSearch } from '@osu-toolbox/score-queries';
   import type { Difficulty } from './desktop';
   import { short, sorts, sourceName, type Draft } from './draft.svelte';
   import Track from './Track.svelte';
@@ -39,6 +40,8 @@
   let selected = $state(previous.selected),
     error = $state(''),
     retry = $state(0);
+  const parsed = $derived(parsePlayedSearch(query));
+  let unknown = $state(0);
   let back = previous.focus || previous.y ? { id: previous.focus, y: previous.y } : undefined;
   let searchInput = $state<HTMLInputElement | null>(null);
   $effect(() => {
@@ -75,7 +78,8 @@
   });
   $effect(() => {
     const request = {
-      search: query,
+      search: parsed.query,
+      comparisons: parsed.comparisons.length ? parsed.comparisons : undefined,
       installation,
       collection,
       collection_revision: s.lists.find((c) => c.id === collection)?.revision,
@@ -93,14 +97,21 @@
         .search(request)
         .then((result) => {
           if (live) {
+            if (page && request.offset >= result.total) {
+              live = false;
+              page = 0;
+              return;
+            }
             items = result.items;
             total = result.total;
+            unknown = result.unknown ?? 0;
           }
         })
         .catch((e) => {
           if (live) {
             items = [];
             total = 0;
+            unknown = 0;
             error = String(e) + ' Refresh all sources if the index is out of date.';
           }
         })
@@ -208,7 +219,7 @@
     compact
     label="Search beatmaps"
     bind:ref={searchInput}
-    placeholder="Artist, title, mapper or difficulty"
+    placeholder="Artist, title, mapper or stars&gt;5"
     quick
     collections={s.lists}
     bind:value={
@@ -268,6 +279,15 @@
       </Layout>
     {/snippet}
   </LibrarySearch>
+  {#if parsed.comparisons.length}
+    <Note live>
+      Base difficulty · Native mode, no mods
+      {#if unknown && !loading}
+        · {unknown.toLocaleString()} skipped for missing base values. In Beatmap Explorer, choose Filters
+        → Index base difficulty.
+      {/if}
+    </Note>
+  {/if}
   {#if error}<Note live>{error}</Note><Button variant="outline" onclick={() => retry++}>
       Retry
     </Button>{/if}
@@ -313,7 +333,9 @@
   {:else}
     {#if !loading && !error}<StateView
         title="No matching beatmaps"
-        description="Clear search or refresh all sources in Game collections."
+        description={parsed.comparisons.length
+          ? 'Widen the base comparisons or clear the search.'
+          : 'Clear search or refresh all sources in Game collections.'}
       />{/if}
   {/each}
   <Pager
