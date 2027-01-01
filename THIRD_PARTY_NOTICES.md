@@ -1,5 +1,7 @@
 # Third-party notices
 
+- Offline Japanese title estimates use [kakasi 0.1.0](https://docs.rs/crate/kakasi/0.1.0/source/README.md) by ThetaDev under [GPL-3.0](licenses/GPL-3.0.txt). Its embedded dictionaries derive from [pykakasi](https://codeberg.org/miurahr/pykakasi), © 2010–2021 Hiroshi Miura and contributors, GPL-3.0, and [KAKASI](https://metadata.ftp-master.debian.org/changelogs/main/k/kakasi/unstable_copyright), © 1992–1994 Hironobu Takahashi, Masahiko Sato, Yukiyoshi Kameyama, Miki Inooka, Akihiko Sasaki, Dai Ando, Junichi Okukawa, Katsushi Sato and Nobuhiro Yamagishi, GPL-2.0-or-later. Preserve notices and provide corresponding source, including the [matching dictionary inputs and generation tools](https://github.com/Theta-Dev/kakasi/tree/06e2c83fd7c3cd28002ee3a86a28774fcf669af6/codegen), with distributions.
+
 - Stats Signature implements the public URL and embed behavior of [osu! Stats Signature](https://github.com/solstice23/osu-stats-signature/tree/a8ae3fcadbe5f225c2ebf0d2cd2c43f1e7434292), © 2021 solstice23, [MIT](licenses/osu-stats-signature-MIT.txt). The local samples use original artwork. Upstream templates, fonts and images are excluded.
 
 - The native desktop preview is made with [Slint 1.19.1](https://slint.dev/). The locally modified [FemtoVG renderer](third-party/i-slint-renderer-femtovg/TOOLBOX.md) includes the [upstream licenses](third-party/i-slint-renderer-femtovg/LICENSES/). Its Inter typeface uses the [SIL Open Font License](packages/ui/native/Inter-LICENSE.txt).

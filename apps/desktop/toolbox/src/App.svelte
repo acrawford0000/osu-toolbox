@@ -20,6 +20,7 @@
   import {
     AppShell,
     playback,
+    songTitles,
     PageHeader,
     AppCarousel,
     HomeCards,
@@ -73,6 +74,7 @@
   import { version } from '../package.json';
 
   onMount(() => startScoreUpdates(() => playback.invalidate()));
+  onMount(() => songTitles.watch());
   onMount(() => {
     const syncMusic = () => playback.invalidate();
     window.addEventListener('toolbox-scores-updated', syncMusic);
@@ -255,13 +257,33 @@
           description="Manage game folders, updates, your default player, API connection and performance across apps."
         />
         <Layout kind="stackable-field-action">
-          <Select
-            label="Home layout"
-            options={homeLayouts}
-            bind:value={() => home.layout, (layout) => update({ layout: validLayout(layout) })}
-          />
+          <Layout kind="filter-grid">
+            <Select
+              label="Home layout"
+              options={homeLayouts}
+              bind:value={() => home.layout, (layout) => update({ layout: validLayout(layout) })}
+            />
+            <Select
+              label="Japanese song titles"
+              options={songTitles.options}
+              bind:value={() => songTitles.mode, songTitles.set}
+            />
+          </Layout>
           {#if isTauri()}<MirrorSettings />{/if}
         </Layout>
+        {#if songTitles.mode !== 'original'}
+          <Note>
+            {songTitles.mode === 'supplied'
+              ? 'Missing Latin titles use offline estimates.'
+              : 'Offline estimates take priority over supplied Latin titles.'}
+            Names and kanji can be misread. Search by original title or romaji.
+          </Note>
+        {/if}
+        {#if !songTitles.saved}
+          <Note live>
+            Title changes apply only in this window because local storage is unavailable.
+          </Note>
+        {/if}
         {#if !saved}<Note>
             Changes to Home apply only in this window because local storage is unavailable.
           </Note>{/if}

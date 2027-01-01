@@ -44,6 +44,8 @@ pub(super) struct Difficulty {
 pub(super) struct Entry {
     pub key: String,
     pub title: String,
+    #[serde(rename = "titleRomanized", skip_serializing_if = "Option::is_none")]
+    pub title_romanized: Option<String>,
     pub artist: String,
     pub mapper: String,
     pub finding: Finding,
@@ -117,6 +119,8 @@ pub struct Query {
 struct Item {
     #[serde(flatten)]
     entry: Entry,
+    #[serde(rename = "titleReading", skip_serializing_if = "Option::is_none")]
+    title_reading: Option<String>,
     files: Option<usize>,
     bytes: Option<u64>,
     failed: bool,
@@ -223,6 +227,7 @@ impl Report {
                 };
                 page.items.push(Item {
                     entry: row.entry.clone(),
+                    title_reading: crate::readings::reading(&row.entry.title),
                     files,
                     bytes,
                     failed,

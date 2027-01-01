@@ -1472,7 +1472,7 @@ fn legacy_mod_flags_and_literal_names_are_searchable_across_fields() {
     let stable = fixture.install("stable");
     fs::create_dir_all(stable.join("Data/r")).unwrap();
     let mut play = score("stable");
-    play.title = "SNOW \"Étoile\" \\Encore".into();
+    play.title = "SNOW \"Étoile\" \\Encore 夜の歌".into();
     play.player_aliases = vec!["One \"Nickname\"".into()];
     play.mods = (1 << 3) | (1 << 6);
     assert!(play.mods_display.is_empty());
@@ -1506,6 +1506,8 @@ fn legacy_mod_flags_and_literal_names_are_searchable_across_fields() {
             .rows
     };
     assert_eq!(query("snow nickname").len(), 1);
+    assert_eq!(query("yorunouta nickname").len(), 1);
+    assert_eq!(query("夜の歌 yoru").len(), 1);
     let peer = Connection::open(fixture.profile.database()).unwrap();
     peer.execute("UPDATE scores SET data=json_set(data,'$.title','Different','$.playerAliases',json_array('Fresh Alias'))",[]).unwrap();
     assert!(query("snow").is_empty());

@@ -376,8 +376,11 @@ class Playback {
     }
   }
 
-  private attach(audio: HTMLAudioElement, { id, title, artist }: Song) {
-    this.track = { id, title, artist };
+  private attach(
+    audio: HTMLAudioElement,
+    { id, title, artist, titleReading, titleRomanized }: Song,
+  ) {
+    this.track = { id, title, artist, titleReading, titleRomanized };
     this.audio = audio;
     audio.volume = this.volume;
     const sync = () => {

@@ -4,7 +4,7 @@ import {
   modSelection,
   matchesRecordingMods,
 } from '@osu-toolbox/score-queries';
-import { matchWords, type IconName } from '@osu-toolbox/ui';
+import { matchWords, songTitle, type IconName } from '@osu-toolbox/ui';
 import type { Copy, Recording } from './desktop';
 
 export const sections = [
@@ -59,7 +59,7 @@ export function sourceLabel(copy: Copy) {
 }
 
 export function title({ attempt }: Recording) {
-  return attempt.title || attempt.filename || 'Unknown beatmap';
+  return songTitle(attempt) || attempt.filename || 'Unknown beatmap';
 }
 
 export function accuracy(value: number | null) {
@@ -116,6 +116,8 @@ export function matchingCopy({
     const metadata = words
       ? [
           a.title === a.filename ? '' : a.title,
+          a.titleRomanized,
+          a.titleReading?.replace(/\s+/g, ''),
           a.artist,
           a.player,
           a.difficulty,

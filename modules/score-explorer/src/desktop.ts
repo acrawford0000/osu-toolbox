@@ -92,7 +92,7 @@ export interface Desktop {
   track(id: string): Promise<ArrayBuffer>;
   replays(ids: string[]): Promise<{ available: string[]; warning: boolean }>;
   check(id: string): Promise<RemoteReplay>;
-  scoreLink(id: string): Promise<string>;
+  scoreLink(id: string, action?: 'copy' | 'open'): Promise<string>;
   exportReplay(id: string, online: boolean): Promise<boolean>;
   csv(csv: string): Promise<boolean>;
 }

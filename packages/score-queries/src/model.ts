@@ -20,6 +20,7 @@ export type Score = {
   title: string;
   artist: string;
   titleRomanized?: string;
+  titleReading?: string;
   artistRomanized?: string;
   difficulty: string;
   mapper: string;
@@ -66,6 +67,7 @@ export function scoreSearchText(score: Score): string {
 }
 
 export type Library = {
+  titleReadings?: Record<string, string>;
   playerAccounts?: PlayerAccount[];
   calculator?: string;
   gameSources?: GameSource[];

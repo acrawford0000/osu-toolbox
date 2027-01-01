@@ -2,6 +2,7 @@
   import { tick } from 'svelte';
   import {
     Badge,
+    songTitle,
     Button,
     Layout,
     Panel,
@@ -205,7 +206,7 @@
             {#each skill.rows.slice(detail * 5, detail * 5 + 5) as row (row.id)}
               <Table.Row>
                 <Table.Cell wrap>
-                  {row.title || 'Unknown map'} [{row.difficulty || 'Unknown'}]<Note>
+                  {songTitle(row) || 'Unknown map'} [{row.difficulty || 'Unknown'}]<Note>
                     {row.stars?.toFixed(2) ?? '—'}★ · {report.labels.get(revision(row))?.source ??
                       'untagged'}
                   </Note>

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { songTitle } from '@osu-toolbox/ui';
   import { tick } from 'svelte';
   import {
     Badge,
@@ -84,10 +85,10 @@
   {/snippet}
   {#each report?.suggestions ?? [] as { score: s }, i (s.id)}
     {@const errors = non300(s)}
-    {@const label = s.title + ' · ' + s.difficulty}
+    {@const label = songTitle(s) + ' · ' + s.difficulty}
     <MediaRow
       src={view.artwork[s.id]}
-      heading={s.title}
+      heading={songTitle(s)}
       tag={scoreMods(s)}
       byline={s.artist +
         ' · ' +
@@ -166,9 +167,10 @@
   {#snippet side()}
     {#each targets as { pin, scope, score, completion } (scope + pin.key)}
       {@const done = pin.done || !!completion}
+      {@const heading = songTitle(score ?? pin)}
       <MediaRow
         src={score && view.artwork[score.id]}
-        heading={pin.title}
+        {heading}
         tag={score && scoreMods(score)}
         byline={pin.difficulty + (score?.artist ? ' · ' + score.artist : '')}
       >
@@ -182,7 +184,7 @@
           <Button
             variant="ghost"
             size="icon-sm"
-            aria-label={'Unpin ' + pin.title}
+            aria-label={'Unpin ' + heading}
             onclick={() => view.updateList(scope, pin.key)}
           >
             <Icon name="PinOff" size={16} />

@@ -424,6 +424,8 @@ fn read_export(
                 player: header.player.unwrap_or_default().to_owned(),
                 date,
                 title: filename,
+                title_reading: None,
+                title_romanized: None,
                 artist: String::new(),
                 difficulty: String::new(),
                 mapper: String::new(),
@@ -463,20 +465,24 @@ fn read_export(
     if let Some(catalog) = catalog
         && let Ok(mut query) = catalog.prepare_cached(
             "SELECT json_extract(data,'$.title'), json_extract(data,'$.artist'),
-                    json_extract(data,'$.difficulty'), json_extract(data,'$.mapper') FROM beatmap_files
+                    json_extract(data,'$.difficulty'), json_extract(data,'$.mapper'),
+                    json_extract(data,'$.title_romanized') FROM beatmap_files
              WHERE hash=?1 AND present=1 ORDER BY path LIMIT 1",
         )
-        && let Ok(Some((title, artist, difficulty, mapper))) = query
+        && let Ok(Some((title, artist, difficulty, mapper, supplied))) = query
             .query_row([&attempt.hash], |row| {
                 Ok((
                     row.get::<_, String>(0)?,
                     row.get::<_, String>(1)?,
                     row.get::<_, String>(2)?,
                     row.get::<_, String>(3)?,
+                    row.get::<_, Option<String>>(4)?,
                 ))
             })
             .optional()
     {
+        attempt.title_reading = crate::readings::reading(&title);
+        attempt.title_romanized = supplied.filter(|s| s.len() <= 512 && s != &title);
         attempt.title = title;
         attempt.artist = artist;
         attempt.difficulty = difficulty;
@@ -485,6 +491,12 @@ fn read_export(
     let search_text = super::search::fold(
         &[
             attempt.title.as_str(),
+            attempt.title_romanized.as_deref().unwrap_or_default(),
+            &attempt
+                .title_reading
+                .as_deref()
+                .unwrap_or_default()
+                .replace(char::is_whitespace, ""),
             attempt.artist.as_str(),
             attempt.difficulty.as_str(),
             attempt.mapper.as_str(),

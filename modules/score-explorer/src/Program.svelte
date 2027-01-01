@@ -153,6 +153,8 @@
     const song = {
       id: demo ? 'sample:' + s.mapHash : s.mapHash || s.id,
       title: s.title,
+      titleReading: s.titleReading,
+      titleRomanized: s.titleRomanized,
       artist: demo ? 'Sample audio · ' + s.artist : s.artist,
     };
     if (demo) {

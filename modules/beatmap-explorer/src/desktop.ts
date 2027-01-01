@@ -4,6 +4,8 @@ import type { PlayedComparison } from '@osu-toolbox/score-queries';
 export interface MapInfo {
   revision: string;
   title: string;
+  titleReading?: string;
+  titleRomanized?: string;
   artist: string;
   difficulty: string;
   mapper: string;

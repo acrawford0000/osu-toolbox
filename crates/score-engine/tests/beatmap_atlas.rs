@@ -37,6 +37,37 @@ fn collection(root: &Path, hashes: &[&str]) -> Test {
     Ok(())
 }
 
+#[test]
+fn title_alias_masks_preserve_the_atlas_order_and_original_title() -> Test {
+    let tmp = tempdir()?;
+    let stable = tmp.path().join("stable");
+    let set = stable.join("Songs/Set");
+    let hash = difficulty(&set.join("a.osu"), "千本桜", "Normal", 0)?;
+    difficulty(&set.join("b.osu"), "Another", "Hard", 0)?;
+    let p = Profile::open(tmp.path())?;
+    p.add(Installation::Stable(&stable, None))?;
+    p.refresh_beatmaps()?;
+    let (token, points) = atlas(&p)?;
+    let masks = p.beatmap_matches(
+        &token,
+        &AtlasFilter {
+            search: "千本 SENBONZAKURA Ink".into(),
+            ..Default::default()
+        },
+    )?;
+    assert_eq!(points.len(), 2);
+    for (row, bits) in points.iter().zip(masks.as_chunks::<4>().0) {
+        assert_eq!(
+            u32::from_le_bytes(*bits),
+            ELIGIBLE | if row.hash == hash { 7 } else { 4 }
+        );
+    }
+    let rows = p.beatmap_rows(&token, &[hash])?;
+    assert_eq!(rows[0].title, "千本桜");
+    assert_eq!(rows[0].title_reading.as_deref(), Some("senbonzakura"));
+    Ok(())
+}
+
 #[derive(serde::Deserialize)]
 struct Header {
     token: String,

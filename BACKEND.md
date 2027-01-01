@@ -29,6 +29,14 @@ For replay details, reuse `Profile::search_scoped_replays` for the current score
 
 Run `pnpm capability beatmap-catalog` before planning a new app that needs installed maps. Reuse [the shared catalog](docs/beatmap-catalog.md) for metadata, exact revisions, collection filters, songs and difficulty. Use the [shared history](docs/shared-score-storage.md) for imported scores and coordinate background jobs with its writer lease. Add a missing lookup to this boundary when needed. Do not create an app-specific map index or rescan on open.
 
+### Offline Japanese title readings
+
+Run `pnpm capability title-reading`. [osu_scores::title_reading](crates/osu-scores/src/readings.rs) uses the optional `readings` feature. [score-engine](crates/score-engine/src/readings.rs) supplies a bounded in-memory cache and a connection-local SQLite function for existing catalogs. Keep the original title and supplied Latin title separate from the estimate. Never use an estimate for identity, ordering, writes or export. See [search semantics](docs/search.md#japanese-song-titles).
+
+The existing Score Explorer name selector can only choose a supplied spelling. The pinned [kakasi 0.1.0 release](https://docs.rs/crate/kakasi/0.1.0/source/) embeds a Japanese dictionary and converts kana and kanji offline. Cargo.lock pins the published archive. The port lists no minimum Rust version. Its compiled dictionary is about 1.4 MB. [Kuromoji.js](https://github.com/takuyaa/kuromoji.js) needs a separate dictionary loader and [IPADIC notices](https://github.com/takuyaa/kuromoji.js/blob/master/NOTICE.md). A morphological analyzer such as [Lindera](https://github.com/lindera/lindera) remains worth comparing for ambiguous words and name boundaries. Neither is required at runtime.
+
+Keep the [port and dictionary notices](THIRD_PARTY_NOTICES.md) and corresponding source. The [port](https://github.com/Theta-Dev/kakasi#license) credits pykakasi and original KAKASI. The [original distribution](https://deb.debian.org/debian/pool/main/k/kakasi/kakasi_2.3.6.orig.tar.xz) permits GPL version 2 or later. Before packaging, check that the matching dictionary sources and generator are available with the distribution. Release timing, peak memory and cold searches beyond the cache budget still need measurement.
+
 ## Building .osz archives
 
 Use [`score_engine::write_osz`](crates/score-engine/src/osz.rs) with a fresh seekable staging file and borrowed pairs of names and byte slices. Pass safe relative names with forward slashes. The caller validates content and bounds, checks the destination grant, syncs when needed and publishes without overwriting. Discard a failed staging file.

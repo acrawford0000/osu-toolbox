@@ -3,6 +3,7 @@
   import { MediaQuery } from 'svelte/reactivity';
   import {
     Badge,
+    songTitle,
     Button,
     Icon,
     LabelValue,
@@ -208,7 +209,7 @@
 
 {#snippet difficultyTable(item: Entry)}
   <Layout kind={item.difficulties.length > 8 ? 'scroll' : 'tight'}>
-    <Table.Root density="dense" aria-label={'Indexed difficulties for ' + item.title}>
+    <Table.Root density="dense" aria-label={'Indexed difficulties for ' + songTitle(item)}>
       <Table.Header>
         <Table.Row>
           <Table.Head scope="col">Difficulty</Table.Head>
@@ -364,9 +365,9 @@
       {@const active = item.key === selected}
       <MediaRow
         compact={!roomy.current}
-        heading={item.title}
+        heading={songTitle(item)}
         open={compact.current
-          ? { label: 'Open ' + item.title, onclick: () => inspect(item.key) }
+          ? { label: 'Open ' + songTitle(item), onclick: () => inspect(item.key) }
           : undefined}
         byline={byline(item)}
         selected={active}
@@ -380,7 +381,7 @@
             id={'sync-set-' + item.key}
             size="sm"
             variant="ghost"
-            aria-label={'Inspect ' + item.title}
+            aria-label={'Inspect ' + songTitle(item)}
             aria-haspopup={compact.current ? 'dialog' : undefined}
             aria-expanded={active && (!compact.current || dialog)}
             onclick={() => inspect(item.key)}
@@ -429,7 +430,7 @@
             <Table.Cell wrap>
               <Layout kind="tight">
                 <LabelValue tone={active ? 'accent' : 'normal'}>
-                  <strong>{item.title}</strong>
+                  <strong>{songTitle(item)}</strong>
                 </LabelValue>
                 <LabelValue size="tiny" tone="muted">
                   {byline(item)}
@@ -452,7 +453,7 @@
                 id={'sync-set-' + item.key}
                 variant="ghost"
                 size="sm"
-                aria-label={'Inspect ' + item.title}
+                aria-label={'Inspect ' + songTitle(item)}
                 aria-expanded={active}
                 onclick={() => inspect(item.key)}
               >
@@ -508,14 +509,14 @@
       {#if compact.current}
         <Modal
           bind:open={dialog}
-          title={current.title}
+          title={songTitle(current)}
           description="Indexed difficulty comparison"
           returnFocus={() => opener(selected)}
         >
           <Layout kind="inset">{@render evidence(current)}</Layout>
         </Modal>
       {:else}
-        <Panel title={current.title} icon="FileMusic">
+        <Panel title={songTitle(current)} icon="FileMusic">
           {#snippet action()}
             <Button id="sync-close" variant="ghost" size="sm" onclick={dismiss}>
               <Icon name="X" size={14} />Close

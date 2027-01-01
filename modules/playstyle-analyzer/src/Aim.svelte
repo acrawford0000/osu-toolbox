@@ -1,6 +1,7 @@
 <script lang="ts">
   import {
     Button,
+    songTitle,
     Note,
     Panel,
     Layout,
@@ -162,10 +163,10 @@
         {#each selected.slice(current * 6, current * 6 + 6) as row (row.score.id)}
           <Table.Row>
             <Table.Cell wrap>
-              {row.score.title} [{row.score.difficulty}] · {scoreMods(row.score)}
+              {songTitle(row.score)} [{row.score.difficulty}] · {scoreMods(row.score)}
               {#if watchReplay}<Button
                   variant="link"
-                  aria-label={'Watch ' + row.score.title}
+                  aria-label={'Watch ' + songTitle(row.score)}
                   onclick={() => watchReplay?.(row.score.id, row.score.source)}
                 >
                   Watch

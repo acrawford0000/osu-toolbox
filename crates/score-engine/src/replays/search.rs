@@ -818,6 +818,7 @@ fn rank_history(
     let matches = if filter.query.is_empty() {
         "1"
     } else {
+        crate::readings::register(db)?;
         let terms = filter.query;
         if let Some((version, cache)) = &index
             && let Ok(mut state) = cache.lock()
@@ -875,6 +876,7 @@ fn rank_history(
         .map_err(sql)?;
         "coalesce(replay_text_hit(s.rowid),matches_replay(concat_ws(' ',
             json_extract(s.data,'$.title'), json_extract(s.data,'$.titleRomanized'),
+            title_alias(json_extract(s.data,'$.title')),
             json_extract(s.data,'$.artist'), json_extract(s.data,'$.artistRomanized'),
             json_extract(s.data,'$.difficulty'), json_extract(s.data,'$.mapper'), json_extract(s.data,'$.player'),
             json_extract(s.data,'$.modsDisplay'), json_extract(s.data,'$.date')),

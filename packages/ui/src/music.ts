@@ -7,7 +7,13 @@ export type CollectionInfo = {
   count: number;
   revision: string;
 };
-export type Song = { id: string; title: string; artist: string };
+export type Song = {
+  id: string;
+  title: string;
+  titleReading?: string;
+  titleRomanized?: string | null;
+  artist: string;
+};
 export type SongQuery = {
   search: string;
   collection: string;

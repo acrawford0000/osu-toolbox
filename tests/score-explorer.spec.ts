@@ -965,6 +965,7 @@ async function importedScores(page: Page) {
     }));
     let revision = 'v1';
     let refreshes = 0;
+    let opened = 0;
     let indexed = false;
     window.addEventListener('toolbox-scores-updated', () => {
       indexed = true;
@@ -972,7 +973,7 @@ async function importedScores(page: Page) {
     Object.assign(window, {
       isTauri: true,
       __TAURI_INTERNALS__: {
-        async invoke(command: string, args?: { id: string; revision: string }) {
+        async invoke(command: string, args?: { id: string; revision: string; open?: boolean }) {
           if (command === 'update_startup')
             return Promise.resolve({
               enabled: true,
@@ -1005,6 +1006,17 @@ async function importedScores(page: Page) {
             case 'score_replays':
               return { available: [], warning: false };
             case 'score_link':
+              if (args?.open === true) {
+                document.documentElement.dataset.scoreRequest = JSON.stringify(args);
+                if (args.id !== 'score-1') throw 'No score link available.';
+                document.documentElement.dataset.scoreOpens = String(++opened);
+                if (opened === 1) {
+                  await new Promise<void>((done) =>
+                    window.addEventListener('finish-score-open', () => done(), { once: true }),
+                  );
+                  throw 'Could not open your browser. Try again or use Copy score link.';
+                }
+              }
               if (args?.id !== 'score-1') throw 'No score link available.';
               return 'https://osu.ppy.sh/scores/900';
             case 'score_scan':
@@ -1343,13 +1355,44 @@ test('copying a score link works offline and reports clipboard or ID problems', 
   await button(page, 'Open imported scores').click();
   await page.getByRole('button', { name: /Inspect Song 1/ }).click();
   const copy = button(page, 'Copy score link');
+  const open = button(page, 'Open score page');
+  const root = page.locator('html');
+  await expect(root).not.toHaveAttribute('data-score-opens');
+  await copy.focus();
+  await page.keyboard.press('Tab');
+  await expect(open).toBeFocused();
+  await open.press('Enter');
+  await expect(root).toHaveAttribute('data-score-opens', '1');
+  expect(JSON.parse((await root.getAttribute('data-score-request'))!)).toEqual({
+    id: 'score-1',
+    open: true,
+  });
+  await expect(open).toHaveAttribute('aria-disabled', 'true');
+  await page.keyboard.press('Enter');
+  await expect(root).toHaveAttribute('data-score-opens', '1');
+  await page.evaluate(() => window.dispatchEvent(new Event('finish-score-open')));
+  await expect(page.getByText(/Could not open your browser/)).toBeVisible();
+  await expect(open).toBeFocused();
+  expect(await page.evaluate(() => Reflect.get(window, 'copied'))).toEqual([]);
   await copy.press('Enter');
   await expect(page.getByText('Score link copied.')).toBeVisible();
   await expect(copy).toBeFocused();
   await copy.click();
   await expect(page.getByText(/Copy this link manually.*scores\/900/)).toBeVisible();
+  await expect(root).toHaveAttribute('data-score-opens', '1');
+  await open.press('Space');
+  await expect(page.getByText('Score link sent to your browser.')).toBeVisible();
+  await expect(open).toBeFocused();
+  await expect(root).toHaveAttribute('data-score-opens', '2');
   await page.keyboard.press('Escape');
   await page.getByRole('button', { name: /Inspect Song 2/ }).click();
+  await open.click();
+  await expect(page.getByText('No score link available.')).toBeVisible();
+  await expect(root).toHaveAttribute('data-score-opens', '2');
+  expect(JSON.parse((await root.getAttribute('data-score-request'))!)).toEqual({
+    id: 'score-2',
+    open: true,
+  });
   await copy.click();
   await expect(page.getByText('No score link available.')).toBeVisible();
   await expect(page.getByRole('dialog')).not.toContainText('scores/900');

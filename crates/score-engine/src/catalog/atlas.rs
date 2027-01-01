@@ -223,7 +223,7 @@ impl Profile {
         let mut stmt=db.prepare(&format!("SELECT r.terms,
           (?1='' OR EXISTS(SELECT 1 FROM catalog_members m WHERE m.installation=?1 AND m.title=r.title AND m.hash=r.hash))
           AND (?2='' OR r.hash IN (SELECT lower(hex(hash)) FROM collection_entries WHERE list=?2))
-          AND (?3 IS NULL OR r.hash IN (SELECT value FROM json_each(?3))), {column}
+          AND (?3 IS NULL OR r.hash IN (SELECT value FROM json_each(?3))), {column}, r.title
           FROM catalog_revisions r {join} ORDER BY r.title,r.hash")).map_err(sql)?;
         let mut rows = if indexed {
             stmt.query(params![
@@ -254,8 +254,18 @@ impl Profile {
                     .map_err(sql)?
                     .as_str()
                     .map_err(|_| Error::Unmanaged)?;
+                let alias = if terms.iter().any(|term| !text.contains(term)) {
+                    crate::readings::compact(
+                        row.get_ref(3)
+                            .map_err(sql)?
+                            .as_str()
+                            .map_err(|_| Error::Unmanaged)?,
+                    )
+                } else {
+                    None
+                };
                 for (idx, term) in terms.iter().enumerate() {
-                    if text.contains(term) {
+                    if text.contains(term) || alias.as_ref().is_some_and(|a| a.contains(term)) {
                         mask |= 1 << idx;
                     }
                 }

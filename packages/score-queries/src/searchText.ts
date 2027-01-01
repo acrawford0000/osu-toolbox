@@ -130,6 +130,7 @@ export function searchableScore(score: Score, names: readonly string[], mods: st
     score.title,
     score.artistRomanized,
     score.titleRomanized,
+    score.titleReading?.replace(/\s+/g, ''),
     score.difficulty,
     score.mapper,
     score.mapHash,

@@ -12,6 +12,8 @@ export interface Difficulty {
 export interface Entry {
   key: string;
   title: string;
+  titleReading?: string;
+  titleRomanized?: string;
   artist: string;
   mapper: string;
   finding: Finding;

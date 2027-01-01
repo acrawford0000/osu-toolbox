@@ -22,6 +22,7 @@ export interface Score {
   title: string;
   artist: string;
   titleRomanized: string | null;
+  titleReading?: string;
   artistRomanized: string | null;
   difficulty: string;
   mapper: string;

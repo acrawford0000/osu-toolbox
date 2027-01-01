@@ -305,7 +305,11 @@ export function buildAtlas(
     hashes: scores.map((s) => s.mapHash.toLowerCase() || s.id),
     labelAt(index) {
       const score = scores[index]!;
-      return score.title || score.titleRomanized || score.difficulty;
+      const label = score.title || score.titleRomanized || score.difficulty;
+      const landmark: ScoreMapData['landmarks'][number] = { index, label };
+      if (score.titleReading) landmark.titleReading = score.titleReading;
+      if (score.titleRomanized) landmark.titleRomanized = score.titleRomanized;
+      return landmark;
     },
   });
 }
@@ -331,7 +335,11 @@ function layout(
   size: number,
   groups: Region[],
   tags: Set<string>,
-  attempts?: { ids: string[]; hashes: string[]; labelAt: (index: number) => string },
+  attempts?: {
+    ids: string[];
+    hashes: string[];
+    labelAt: (index: number) => ScoreMapData['landmarks'][number];
+  },
 ): ScoreMapData {
   if (attempts) {
     const modeOrder = [modes[2], modes[1], modes[0], modes[3]];
@@ -454,7 +462,7 @@ function layout(
             result.y[index] = Y(cell) - 1 + ((row + revisionY + next() * 0.16) * 2) / side;
             result.group[index] = region;
             result.tone[index] = tone;
-            if (first && attempts) result.landmarks.push({ index, label: attempts.labelAt(index) });
+            if (first && attempts) result.landmarks.push(attempts.labelAt(index));
           }
           i = end;
         }

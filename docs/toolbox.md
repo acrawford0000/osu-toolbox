@@ -33,6 +33,14 @@ Open **Global Settings → Performance** and select **Show performance overlay**
 
 In Toolbox, **Home layout** sits above the four settings cards. **Game installations** and **App updates** are on the left. On the right, **Default player** shares a card with **osu! API connection** above the **Performance** card. Save a username and manage the API connection independently. Narrow windows stack the cards in keyboard order. Score Explorer puts its score library controls below the shared settings.
 
+### Japanese song titles
+
+Choose **Global Settings → Japanese song titles**. **Original titles** is the default and restores the source spelling. **Prefer supplied romaji** uses a distinct Latin spelling from the map when available and otherwise tries an offline reading. **Prefer estimated romaji** tries the dictionary first. Use it if the supplied title is a translation or is wrong. If neither form is available the original remains visible.
+
+The preference updates other open Toolbox windows that share local storage. It applies to the music player and browser, Score Explorer, Beatmap Explorer, Beatmap Sync, Playstyle Analyzer, Replay Manager and Replay Viewer search. Switching keeps the current queue, selection and search. It needs no rescan or dictionary download. It leaves game files, stored names and exports alone. If storage is blocked the choice lasts only in the current window.
+
+Names and titles written only in kanji may have several readings or belong to another language. Check the source spelling before relying on an estimate. [Search by either form](search.md#japanese-song-titles) in supported library views.
+
 ### Choose beatmap mirrors
 
 In desktop Toolbox, open **Global Settings → Beatmap mirrors** beside Home layout. Check the providers you want to use and move them up or down in priority order. The first enabled provider gets the first attempt. Turn off **Try other enabled mirrors in order** to use only that provider. The list shows known request limits. A provider may redirect a download or obtain files from another service.

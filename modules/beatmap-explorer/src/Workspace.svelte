@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { songTitle, songTitles } from '@osu-toolbox/ui';
   import { tick } from 'svelte';
   import {
     AtlasWorkspace,
@@ -67,7 +68,11 @@
   ]);
   const count = $derived(map.matches.length);
   const selected = $derived(map.current);
-  const loadLabels = (indices: number[]) => map.labels(indices);
+  const loadLabels = $derived.by(() => {
+    // Replace only the settled zoom labels when the display preference changes.
+    const preference = songTitles.mode;
+    return (indices: number[]) => map.labels(indices, preference);
+  });
   let opener: HTMLElement | null = null;
   async function inspect(i: number) {
     opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
@@ -304,10 +309,10 @@
                     variant="link"
                     size="auto"
                     aria-haspopup="dialog"
-                    aria-label={'Inspect ' + item.title + ' · ' + item.difficulty}
+                    aria-label={'Inspect ' + songTitle(item) + ' · ' + item.difficulty}
                     onclick={() => inspect(index)}
                   >
-                    {item.title}
+                    {songTitle(item)}
                   </Button>
                   <LabelValue tone="muted" size="tiny">{item.artist}</LabelValue>
                 </Layout>
@@ -354,9 +359,9 @@
         matches={map.matches}
         related={map.related}
         selected={map.selected}
-        caption={selected ? selected.title + ' · ' + selected.difficulty : ''}
+        caption={selected ? songTitle(selected) + ' · ' + selected.difficulty : ''}
         selectionDescription={selected
-          ? [selected.title, selected.artist, selected.difficulty, selected.mapper].join(', ')
+          ? [songTitle(selected), selected.artist, selected.difficulty, selected.mapper].join(', ')
           : ''}
         bind:camera={map.camera}
         {loadLabels}

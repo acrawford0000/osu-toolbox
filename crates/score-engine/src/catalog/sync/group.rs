@@ -255,6 +255,14 @@ fn build(group: Vec<Occurrence>) -> Result<Set, Error> {
             terms.push_str(&label(word).to_lowercase());
             terms.push(' ');
         }
+        if let Some(alias) = crate::readings::compact(&label(&m.title)) {
+            terms.push_str(&alias);
+            terms.push(' ');
+        }
+        if let Some(name) = m.title_romanized.as_deref() {
+            terms.push_str(&label(name).to_lowercase());
+            terms.push(' ');
+        }
         if let Some(id) = m.beatmap_id {
             terms.push_str(&format!("#{id} "));
         }
@@ -262,6 +270,12 @@ fn build(group: Vec<Occurrence>) -> Result<Set, Error> {
     let entry = Entry {
         key,
         title: label(&first.map.title),
+        title_romanized: first
+            .map
+            .title_romanized
+            .as_deref()
+            .map(label)
+            .filter(|name| name != "Unknown" && name != &first.map.title),
         artist: label(&first.map.artist),
         mapper: label(&first.map.mapper),
         finding,
@@ -285,7 +299,7 @@ mod tests {
 
     fn add(groups: &mut Groups, side: usize, set: &str, revision: u32, id: Option<u32>) {
         let map = LocalMap {
-            title: "Same title".into(),
+            title: "夜の歌".into(),
             artist: "Test".into(),
             difficulty: format!("Chart {revision}"),
             mapper: "Rei".into(),
@@ -298,7 +312,7 @@ mod tests {
             audio: None,
             background: None,
             artist_romanized: None,
-            title_romanized: None,
+            title_romanized: Some("Night song".into()),
         };
         groups.push(Occurrence {
             map,
@@ -352,6 +366,10 @@ mod tests {
         let result = page(&q)?;
         let item = &result["items"][0];
         assert_eq!(item["finding"], "mixed");
+        assert_eq!(item["titleReading"], "yoru no uta");
+        assert_eq!(item["titleRomanized"], "Night song");
+        q["search"] = json!("夜 yoru night #12");
+        assert_eq!(page(&q)?, result);
         let diffs = &item["difficulties"];
         assert_eq!(diffs[0]["finding"], "match");
         assert_eq!(diffs[1]["finding"], "toLazer");

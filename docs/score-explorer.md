@@ -51,6 +51,8 @@ The [worker query](../packages/score-queries/src/scoreStore.ts) uses the existin
 
 ## Search by difficulty
 
+Managed histories also support [Japanese title search](search.md#japanese-song-titles). Switching between original and romaji in Global Settings updates the open list, details and score map. It preserves IDs, search terms and the stored spelling used for copies and CSV.
+
 Choose **Filters** to expand the controls across the page below the search bar. Results update while you edit. **Done** or Escape in the panel closes it and keeps the filters. **Reset filters** clears them.
 
 Choose a result preset under **Discover**. In the panel, switch between **Includes mod** and **Strict match** without losing the selected [mod boxes](search.md#mod-filters). The stars, PP and accuracy limits each have their own paired inputs. Remove an active filter with its chip, including limits restored from older saved searches.
@@ -63,7 +65,9 @@ Try `ar>10 stars>5`. Approach rate uses the play’s mods and clock speed. AR9 w
 
 Choose Cards or Table and open a play. The popup contains the cover, difficulty, judgments, PP, FC estimate, retry and available replay actions, and the attempt comparison. Go to another play using the controls at the top or select an earlier attempt in the history. The comparison can include a play outside the current filters. Escape or Close returns focus to the opener without rearranging the page.
 
-Choose **Copy score link** to copy the official osu! address for an imported play. This works offline and needs no API connection. It prefers a unified score ID and falls back to a ruleset-specific legacy ID. Local-only scores can lack either ID. Copying the address does not check whether the online score or replay is still available. If clipboard access fails, the dialog shows the link for manual copying.
+Choose **Open score page** to send the official osu! address for the selected imported play to your default browser. Play details stays open. Toolbox resolves the ID locally. The browser needs a connection to load the page. A successful handoff does not verify that the score or replay is still public.
+
+**Copy score link** works offline, even if the browser cannot start. If clipboard access fails, the dialog shows the link for manual copying. Both actions prefer a unified score ID and fall back to a ruleset-specific legacy ID. Neither requires an API connection. A local-only play can lack both IDs. Its details and any available local replay still work.
 
 Use the selector beside the page numbers to adjust the page size. Explore starts at **36**. Choose 12, 24, 36, 48, 72 or 96. The choice persists locally across Cards and Table. The offline sample has 73 matching one-miss plays so you can test a partial last page.
 

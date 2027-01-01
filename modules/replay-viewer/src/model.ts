@@ -164,6 +164,8 @@ export function sample(replay: Pick<Replay, 'frames' | 'mode'>, time: number): F
   return [time, x + (next[1] - x) * p, y + (next[2] - y) * p, k];
 }
 export type Attempt = {
+  titleReading?: string;
+  titleRomanized?: string;
   source: 'stable' | 'lazer';
   filename: string | null;
   id: string;
@@ -235,6 +237,8 @@ export type SearchPage = {
   revision?: number | string;
 };
 export type MapChoice = {
+  titleReading?: string;
+  titleRomanized?: string;
   revision: string;
   mode: number | null;
   title: string;

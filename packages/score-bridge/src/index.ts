@@ -68,7 +68,7 @@ export const library: Desktop | undefined = isTauri()
       track: (id) => bytes('score_track', { id }),
       replays: (ids) => invoke('score_replays', { ids }),
       check: (id) => invoke('score_online_replay', { id }),
-      scoreLink: (id) => invoke('score_link', { id }),
+      scoreLink: (id, action) => invoke('score_link', { id, open: action === 'open' }),
       exportReplay: (id, online) => invoke('score_export_replay', { id, online }),
       csv: (csv) => invoke('score_save_csv', { csv }),
     }
@@ -133,6 +133,8 @@ export interface BeatmapQuery {
 }
 
 export interface Beatmap {
+  titleReading?: string;
+  titleRomanized?: string;
   mode: number | null;
   revision: string;
   title: string;

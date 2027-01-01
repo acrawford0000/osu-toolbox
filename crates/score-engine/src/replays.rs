@@ -63,6 +63,12 @@ pub struct ReplayAttempt {
     pub date: String,
     /// Beatmap title.
     pub title: String,
+    /// Estimated Japanese reading. Never an identifier.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub title_reading: Option<String>,
+    /// Mapper-provided title when distinct.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub title_romanized: Option<String>,
     /// Song artist.
     pub artist: String,
     /// Difficulty name.
@@ -130,6 +136,10 @@ impl ReplayAttempt {
             mode: score.mode,
             player: score.player,
             date: score.date,
+            title_reading: crate::readings::reading(&score.title),
+            title_romanized: score
+                .title_romanized
+                .filter(|s| s.len() <= 512 && s != &score.title),
             title: score.title,
             artist: score.artist,
             difficulty: score.difficulty,

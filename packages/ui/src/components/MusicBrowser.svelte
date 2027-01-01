@@ -19,6 +19,7 @@
   import Pager from './Pager.svelte';
   import StateView from './StateView.svelte';
   import { playback } from './playback.svelte';
+  import { songTitle } from '../song-titles.svelte';
 
   let { library, done }: { library: MusicLibrary; done: () => void } = $props();
   let collections = $state.raw<CollectionInfo[]>();
@@ -210,13 +211,13 @@
             class="h-auto w-full justify-start gap-3 px-2 py-2 text-left aria-current:bg-accent aria-current:text-accent-foreground"
             variant="ghost"
             aria-current={current ? 'true' : undefined}
-            aria-label={'Play ' + song.title + ' by ' + song.artist}
+            aria-label={'Play ' + songTitle(song) + ' by ' + song.artist}
             disabled={loading || playback.loading}
             onclick={() => play(false, i)}
           >
             <Icon name={current && playback.playing ? 'Headphones' : 'Play'} />
             <span class="grid min-w-0 gap-0.5">
-              <strong class="truncate font-semibold" title={song.title}>{song.title}</strong>
+              <strong class="truncate font-semibold" title={song.title}>{songTitle(song)}</strong>
               <span class="truncate text-xs text-muted-foreground" title={song.artist}>
                 {song.artist}
               </span>

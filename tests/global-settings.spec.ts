@@ -39,6 +39,7 @@ async function desktop(context: BrowserContext, installed = false) {
     changed: false,
     version: 1,
     savedPlay: false,
+    japanese: false,
     installed,
     prefs: { mode: installed ? 'automatic' : 'manual', always: false, configured: false },
     calls: [] as { name: string; args: Record<string, unknown> }[],
@@ -147,6 +148,19 @@ async function desktop(context: BrowserContext, installed = false) {
           };
         case 'score_snapshot':
           model.changed = false;
+          if (model.japanese)
+            return {
+              scores: [
+                {
+                  ...sample()[4]!,
+                  title: '千本桜',
+                  titleRomanized: '千本桜',
+                  mapHash: 'a'.repeat(32),
+                  hasArtwork: false,
+                },
+              ],
+              titleReadings: { 千本桜: 'senbonzakura' },
+            };
           return [
             {
               ...sample()[4]!,
@@ -225,7 +239,9 @@ async function desktop(context: BrowserContext, installed = false) {
         async invoke(cmd: string, args: unknown) {
           const result = await api.desktopTest(cmd, args ?? {});
           return cmd === 'score_snapshot'
-            ? new TextEncoder().encode(JSON.stringify({ scores: result })).buffer
+            ? new TextEncoder().encode(
+                JSON.stringify(Array.isArray(result) ? { scores: result } : result),
+              ).buffer
             : result;
         },
       },
@@ -538,6 +554,25 @@ test('one installation editor works from Global Settings, Chart and Explorer wit
       ['score_snapshot', 'score_scan', 'score_import_file'].includes(c.name),
     ),
   ).toEqual([]);
+});
+
+test('Japanese titles update an open Score Explorer without a new snapshot or scan', async ({
+  page,
+  context,
+}) => {
+  const model = await desktop(context);
+  model.saved = model.ready = model.japanese = true;
+  await page.goto(explorer);
+  await expect(page.getByText('千本桜', { exact: true }).first()).toBeVisible();
+  const settings = await context.newPage();
+  await settings.goto(toolbox + '#api');
+  const titleMode = settings.getByRole('combobox', { name: 'Japanese song titles' });
+  await titleMode.selectOption('supplied');
+  await expect(page.getByText('senbonzakura', { exact: true }).first()).toBeVisible();
+  await titleMode.selectOption('original');
+  await expect(page.getByText('千本桜', { exact: true }).first()).toBeVisible();
+  expect(model.calls.filter((call) => call.name === 'score_snapshot')).toHaveLength(1);
+  expect(model.calls.some((call) => call.name === 'score_scan')).toBe(false);
 });
 
 test('a second Toolbox window opens copied scores and follows a same-count change', async ({

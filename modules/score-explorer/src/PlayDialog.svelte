@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { songTitle } from '@osu-toolbox/ui';
   import { tick } from 'svelte';
   import { Button, Icon, LabelValue, Layout, Modal } from '@osu-toolbox/ui';
   import type { Score } from '@osu-toolbox/score-queries';
@@ -20,7 +21,7 @@
 <Modal
   title="Play details"
   description={view.details
-    ? view.details.title + ' · ' + view.details.difficulty
+    ? songTitle(view.details) + ' · ' + view.details.difficulty
     : 'Selected play'}
   bind:this={modal}
   bind:open={

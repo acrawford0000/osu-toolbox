@@ -88,6 +88,12 @@ pub struct Beatmap {
     pub artist: String,
     /// Preferred song title.
     pub title: String,
+    /// Estimated romaji, kept separate from the original title.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub title_reading: Option<String>,
+    /// The separately supplied Latin title.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub title_romanized: Option<String>,
     /// Saved difficulty name.
     pub difficulty: String,
     /// Creator of this difficulty.
@@ -197,6 +203,10 @@ pub(crate) fn lookup(db: &Connection, hash: &str) -> Result<Option<Beatmap>, Err
             revision: hash.to_owned(),
             mode: m.mode,
             artist: m.artist,
+            title_reading: crate::readings::reading(&m.title),
+            title_romanized: m
+                .title_romanized
+                .filter(|s| s.len() <= 512 && s != &m.title),
             title: m.title,
             difficulty: m.difficulty,
             mapper: m.mapper,
@@ -359,9 +369,14 @@ impl Profile {
                 args.push(revision(&q.collection)?);
             }
         }
+        if !q.search.trim().is_empty() {
+            crate::readings::register(&db)?;
+        }
         for term in q.search.split_whitespace() {
-            filter.push_str(" AND instr(terms,?)>0");
-            args.push(term.to_lowercase());
+            filter.push_str(" AND (instr(terms,?)>0 OR (length(r.title)<length(CAST(r.title AS BLOB)) AND instr(title_alias(r.title),?)>0))");
+            let word = term.to_lowercase();
+            args.push(word.clone());
+            args.push(word);
         }
         let order = match column {
             Some(key) => format!("sorting.{key} {direction},sorting.hash {direction}"),

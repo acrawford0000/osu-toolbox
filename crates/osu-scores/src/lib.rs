@@ -7,8 +7,12 @@
 mod calculation;
 #[cfg(feature = "native")]
 pub mod native;
+#[cfg(feature = "readings")]
+mod readings;
 #[cfg(feature = "calculator")]
 pub use calculation::{CalculationInput, LAZER_OVERLAY, LAZER_ROSU, STABLE_ROSU};
+#[cfg(feature = "readings")]
+pub use readings::title_reading;
 
 /// The four official ruleset IDs in saved libraries.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -10,7 +10,7 @@ The performance settings retain a one-way switch for legacy rosu-pp histories. T
 
 The [Fun mods filter](../search.md#mod-filters) keeps individual controls under More mods. The synthetic saved-search check covers keyboard clearing of a supplied group, retaining HD, applying an older Strict subset and recovering conflicting conditions or exclusions. Group activation remains a separate UI decision.
 
-**Copy score link** uses the existing native score URL service on demand. Recheck aliases against the selected result. More than 64 aliases, conflicting IDs or stale results must never choose an arbitrary alias. The browser fixture uses an isolated clipboard mock.
+**Open score page** and **Copy score link** use the existing native score URL service on demand. Recheck aliases against the selected result. More than 64 aliases, conflicting IDs or stale results must never choose an arbitrary alias. Only an explicit open request launches the OS browser. The bridge accepts the local score ID and intent and obtains the URL from the resolver. The synthetic fixture checks keyboard activation, duplicate suppression, browser failure and recovery using isolated browser and clipboard mocks. The real browser handoff remains a native integration check.
 
 The [gameplay breakdown](../gameplay-tags.md#check-which-maps-lack-labels) uses the selected player and ruleset. The worker groups each revision once and keeps conversions, unavailable files and unprocessed maps separate from model abstentions. Synthetic tests exercise the counts, verified reads and cancelled analysis. No conclusion about real low-star prevalence follows from fixtures alone.
 

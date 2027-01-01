@@ -11,6 +11,23 @@ import {
 } from '@osu-toolbox/score-queries';
 import { demoScores } from '../src/demo.ts';
 
+test('worker title aliases survive calculations without changing originals or CSV', () => {
+  const store = new ScoreStore();
+  const song = { ...demoScores()[0]!, title: '夜の歌', titleRomanized: '夜の歌' };
+  const snapshot = { scores: [song], titleReadings: { 夜の歌: 'yoru no uta' } };
+  const { library } = store.load(new TextEncoder().encode(JSON.stringify(snapshot)).buffer);
+  assert.ok(!('titleReadings' in library));
+  const rank = (search: string) => store.rank({ ...defaultFilters, search }, song.id);
+  for (const term of ['夜の歌', 'yorunouta', 'Yoru NO uta', '夜 uta']) assert.equal(rank(term), 0);
+  assert.equal(store.lookup([song.id])[0]?.title, song.title);
+  assert.match(store.export(defaultFilters, null, true).csv, /夜の歌/);
+  store.patch([], [{ ...song, pp: 250 }], 'rosu');
+  assert.equal(rank('yoru'), 0);
+  store.patch([{ ...song, title: 'Another song', titleRomanized: undefined }], [], 'rosu');
+  assert.equal(rank('yoru'), -1);
+  assert.equal(rank('夜の歌'), -1);
+});
+
 test('page navigation reuses aggregates and a new selection invalidates them', () => {
   const store = new ScoreStore();
   store.sample(true);
