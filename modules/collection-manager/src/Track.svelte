@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { MediaRow, Button, LabelValue } from '@osu-toolbox/ui';
+  import { MediaRow, Button, LabelValue, Icon, Note, playback } from '@osu-toolbox/ui';
   import type { Snippet } from 'svelte';
   import type { Manager, Difficulty } from './desktop';
   import { short } from './draft.svelte';
@@ -10,7 +10,11 @@
     pos,
     selected = false,
     select,
-    actions,
+    actions: extras,
+    media,
+    preview,
+    disabled = false,
+    activate,
     detail = '',
     ready = true,
   }: {
@@ -21,9 +25,28 @@
     selected?: boolean;
     select?: () => void;
     actions?: Snippet;
+    media?: { id: string; label: string; result?: boolean };
+    preview?: (revision: string) => void;
+    disabled?: boolean;
+    activate?: () => void;
     detail?: string;
     ready?: boolean;
   } = $props();
+  let error = $state('');
+  const playing = $derived(playback.playing && playback.track?.id === hash);
+  async function play(song: Difficulty) {
+    activate?.();
+    error = '';
+    try {
+      if (playback.track?.id === song.revision) await playback.toggle();
+      else if (
+        !(await playback.playSong({ id: song.revision, title: song.title, artist: song.artist }))
+      )
+        error = 'Audio unavailable. Refresh game folders and try again.';
+    } catch (e) {
+      error = String(e);
+    }
+  }
   let src = $state<string>();
   const title = $derived(map?.title || (!ready ? 'Unresolved entry' : 'Missing difficulty'));
   $effect(() => {
@@ -55,8 +78,40 @@
     : 'MD5 ' + short(hash)}
   {src}
   {selected}
-  {actions}
+  compact
 >
+  {#snippet actions()}
+    {#if !media?.result}{@render extras?.()}{/if}
+    {#if media && map}
+      {@const label = playing ? 'Pause song' : 'Play song'}
+      <Button
+        id={'play-' + media.id}
+        size={media.result ? 'sm' : 'icon-sm'}
+        variant={media.result ? 'outline' : 'ghost'}
+        title={map.hasAudio ? label : 'Audio unavailable'}
+        aria-label={label + ' · ' + media.label}
+        disabled={disabled || !map.hasAudio}
+        onclick={() => map && play(map)}
+      >
+        <Icon name={playing ? 'Pause' : 'Play'} />{#if media.result}{label}{/if}
+      </Button>
+      <Button
+        id={'preview-' + media.id}
+        size={media.result ? 'sm' : 'icon-sm'}
+        variant={media.result ? 'outline' : 'ghost'}
+        title="Preview map"
+        aria-label={'Preview map · ' + media.label}
+        disabled={disabled || !preview}
+        onclick={() => {
+          activate?.();
+          preview?.(hash);
+        }}
+      >
+        <Icon name="Eye" />{#if media.result}Preview map{/if}
+      </Button>
+    {/if}
+    {#if media?.result}{@render extras?.()}{/if}
+  {/snippet}
   {#snippet leading()}
     {#if select}
       <Button
@@ -73,3 +128,4 @@
     {:else}<LabelValue tone="muted">{pos}</LabelValue>{/if}
   {/snippet}
 </MediaRow>
+{#if error}<Note live>{error}</Note>{/if}

@@ -18,22 +18,18 @@
   import type { Session } from './session.svelte';
   import Exchange from './Exchange.svelte';
   import Track from './Track.svelte';
-  let { s }: { s: Session } = $props();
+  import GroupToggle from './GroupToggle.svelte';
+  let { s, preview }: { s: Session; preview?: (revision: string) => void } = $props();
   let page = $state(0);
   const history = $derived(s.screen === 'history');
   const chosen = $derived(s.snapshot?.version);
-  const hashes = $derived(history ? s.snapshot?.hashes : s.source?.hashes);
+  const hashes = $derived(s.snapshot?.hashes);
   const options = $derived(
     collectionChoices(s.lists).map((c) => ({ label: c.label, value: c.id })),
   );
   const current = $derived(s.draft?.version);
-  const total = $derived(history ? (hashes?.length ?? 0) : (s.source?.total ?? 0));
+
   const valid = $derived(!!s.name.trim() && new TextEncoder().encode(s.name.trim()).length <= 256);
-  async function change(n: number) {
-    if (!history && Math.floor(n / 25) * 500 !== s.sourceOffset)
-      await s.previewSource(Math.floor(n / 25) * 500);
-    page = n;
-  }
 </script>
 
 <PageHeader
@@ -197,8 +193,13 @@
     </Button>
   </Layout>
   {#if s.source}
+    {@const entries = s.source.entries}
+    {@const start = entries.page * entries.size}
     <Panel title={s.source.name + ' · ' + s.source.total + ' entries'} compact>
-      <Note>{s.source.origin} · Repeats and missing difficulty hashes will be kept in order.</Note>
+      <Note>
+        {s.source.origin} · Numbers show entry positions. The copy keeps the original order, repeats and
+        missing hashes.
+      </Note>
       <Layout kind="field-action">
         <Field
           label="Local copy name"
@@ -208,10 +209,35 @@
         <Button disabled={!valid || !!s.busy} onclick={() => s.create()}>Create local copy</Button>
       </Layout>
     </Panel>
+    {#each entries.view.visible.slice(start, start + entries.size) as { row, pos, map } (row.key)}
+      <Track
+        api={s.api}
+        hash={row.hash}
+        {pos}
+        {map}
+        {preview}
+        media={{
+          id: 'source-' + row.key,
+          label: 'Entry ' + pos + ' · ' + map?.title + ' · ' + map?.difficulty,
+        }}
+      >
+        {#snippet actions()}<GroupToggle {entries} {row} />{/snippet}
+      </Track>
+    {:else}<Note>This collection has no entries.</Note>{/each}
+    {#if entries.view.visible.length > entries.size}
+      <Pager
+        page={entries.page}
+        total={entries.view.visible.length}
+        size={entries.size}
+        change={async (n) => {
+          entries.page = n;
+        }}
+      />
+    {/if}
   {/if}
 {/if}
-{#if hashes && !(history && s.backup)}
-  {@const offset = history ? page * 20 : (page * 20) % 500}
+{#if history && hashes && !s.backup}
+  {@const offset = page * 20}
   {#each hashes.slice(offset, offset + 20) as hash, i (i)}
     {@const pos = page * 20 + i}
     <Track
@@ -222,5 +248,12 @@
       detail={history && s.draft?.saved.hashes[pos] !== hash ? 'Changed position' : ''}
     />
   {:else}<Note>This collection has no entries.</Note>{/each}
-  {#if total > 20}<Pager {page} {total} size={20} {change} />{/if}
+  {#if hashes.length > 20}<Pager
+      {page}
+      total={hashes.length}
+      size={20}
+      change={async (n) => {
+        page = n;
+      }}
+    />{/if}
 {/if}

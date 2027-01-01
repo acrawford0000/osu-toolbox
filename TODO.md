@@ -31,7 +31,6 @@ See the [search behavior plan](docs/search.md) for supported scopes, owners and 
 - [ ] Investigate sharing entire staging rows across independently published snapshots while retaining offline history, private recovery and interrupted scans.
 - [ ] **Global Japanese romanization.** Generate real Japanese readings and romaji for titles, including kanji and kana, when the supplied Latin metadata is missing, unchanged or incorrect. Research an offline tokenizer and dictionary, licensing, names and ambiguous readings. Add a reversible Toolbox-wide setting that updates every app immediately without a rescan, keeps the original metadata intact and lets users search both forms. Verify with real titles where the old switch had no effect.
 - [ ] Verify native webviews on Linux X11, Wayland and macOS, including high DPI and assistive technology.
-- [ ] Rehearse a collection-manager change in a fresh agent session. Confirm it locates map, path, audio and database owners before generating code.
 
 ### Shared audio player
 
@@ -49,10 +48,6 @@ See the [search behavior plan](docs/search.md) for supported scopes, owners and 
 - [ ] Offer **Download missing maps** through the shared downloader and alternate mirrors. Deduplicate mapsets, show per-map progress and retries, verify each exact difficulty, then refresh the catalog and recheck the collection.
 - [ ] Let users manage the selected game collection directly. Support creating, renaming and deleting collections, adding and removing difficulties, and saving changes back to osu!stable and osu!lazer without first creating a Toolbox copy. Verify that changes appear in the game after reopening it. Keep local copies available as an option.
 - [ ] Verify a safe save path for each client using disposable fixtures. Show the destination and proposed changes, detect concurrent edits, back up before writing and test recovery. Explain any read-only state and how to resolve it.
-- [ ] Group difficulties from the same mapset in the selected collection. Start multi-difficulty groups expanded, let users collapse and reopen each group independently, and keep single difficulties as plain rows. Reuse the existing local-copy grouping behavior.
-- [ ] Keep the selected collection visible on the left while searching installed maps on the right. Reuse the shared beatmap catalog, `LibrarySearch`, filters, sorting and `MediaRow`. Add a difficulty directly from its result without losing the search or scroll position.
-- [ ] Expose **Play song** and **Preview map** on both collection entries and search results. Reuse the existing Replay Viewer Auto preview for the exact difficulty. On return, restore the selected collection, unsaved edits, expanded groups and search position.
-- [ ] Verify the complete edit, preview, return and save workflow in Toolbox, including a round trip from Collection Manager to Home.
 
 ### High priority — [Score Downloader](docs/score-downloader.md)
 

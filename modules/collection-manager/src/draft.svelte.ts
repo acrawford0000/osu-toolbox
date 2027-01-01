@@ -13,22 +13,15 @@ export function sourceName(map: Difficulty | undefined, sources: { id: string; k
     .flatMap((s, i) => (map?.installations.includes(s.id) ? [s.kind + ' ' + (i + 1)] : []))
     .join(', ');
 }
-export class Draft {
-  readonly saved: Copy;
+// Read-only sources and editable copies share one occurrence projection.
+export class EntryList {
   rows = $state.raw<Row[]>([]);
   selected = $state(0);
-  private next = 1;
-  private edits = $state.raw<Change[]>([]);
-  dirty = $derived(this.edits.length > 0);
   current = $derived(this.rows.findIndex((r) => r.key === this.selected));
   maps = $state.raw<Record<string, Difficulty>>({});
   ready = $state(false);
   missingOnly = $state(false);
   missingCount = $derived(this.rows.filter((row) => !this.maps[row.hash]).length);
-  get revisions() {
-    // Include removed and replaced occurrences that Undo can still restore.
-    return this.rows.map((r) => r.hash).concat(this.edits.map((e) => e.row.hash));
-  }
   query = $state('');
   sort = $state('grouped');
   desc = $state(false);
@@ -36,74 +29,10 @@ export class Draft {
   readonly positions = { main: 0, side: 0 };
   page = $state(0);
   size = $state(20);
-  constructor(copy: Copy) {
-    this.saved = copy;
-    this.rows = copy.hashes.map((hash, i) => ({ key: i + 1, original: i + 1, hash }));
-    this.next = this.rows.length + 1;
+  constructor(hashes: string[]) {
+    this.rows = hashes.map((hash, i) => ({ key: i + 1, original: i + 1, hash }));
     this.selected = this.rows[0]?.key ?? 0;
   }
-  get version() {
-    return this.saved.version;
-  }
-  changes = $derived.by(() => {
-    const retained = new Set<number>();
-    const changes: {
-      key: number;
-      label: string;
-      detail: string;
-      kind: 'added' | 'removed' | 'moved' | 'missing' | 'replaced';
-    }[] = [];
-    const seen = new Map<string, number>();
-    this.rows.forEach((r, i) => {
-      const label = this.maps[r.hash]?.title || short(r.hash);
-      const n = (seen.get(r.hash) ?? 0) + 1;
-      seen.set(r.hash, n);
-      retained.add(r.original);
-      if (!r.original)
-        changes.push({ key: r.key, label, kind: 'added', detail: 'Added at ' + (i + 1) });
-      else if (this.saved.hashes[r.original - 1] !== r.hash)
-        changes.push({
-          key: r.key,
-          label,
-          kind: 'replaced',
-          detail:
-            'Replaced ' +
-            short(this.saved.hashes[r.original - 1]!) +
-            ' at position ' +
-            (i + 1) +
-            ' · ' +
-            (this.maps[r.hash]?.difficulty ?? short(r.hash)),
-        });
-      else if (r.moved && r.original !== i + 1)
-        changes.push({
-          key: r.key,
-          label,
-          kind: 'moved',
-          detail: 'Moved ' + r.original + ' → ' + (i + 1) + (n > 1 ? ' · Occurrence ' + n : ''),
-        });
-      if (!this.maps[r.hash] && this.ready)
-        changes.push({
-          key: -r.key,
-          label: 'Missing difficulty kept',
-          kind: 'missing',
-          detail:
-            short(r.hash) +
-            (r.original === i + 1
-              ? ' · Position ' + r.original
-              : ' · ' + (r.original || 'New') + ' → ' + (i + 1)),
-        });
-    });
-    this.saved.hashes.forEach((h, i) => {
-      if (!retained.has(i + 1))
-        changes.push({
-          key: i + 1,
-          label: this.maps[h]?.title || short(h),
-          kind: 'removed',
-          detail: 'Removed from ' + (i + 1),
-        });
-    });
-    return changes.sort((a, b) => Number(a.kind === 'missing') - Number(b.kind === 'missing'));
-  });
   // The projection can hide or regroup occurrences. Only rows is serialized.
   view = $derived.by(() => {
     const terms = this.query.toLowerCase().trim().split(/\s+/);
@@ -176,6 +105,84 @@ export class Draft {
       Math.max(0, Math.ceil(this.view.visible.length / this.size) - 1),
     );
   }
+}
+
+export class Draft extends EntryList {
+  readonly saved: Copy;
+  private next = 1;
+  private edits = $state.raw<Change[]>([]);
+  dirty = $derived(this.edits.length > 0);
+  get revisions() {
+    // Include removed and replaced occurrences that Undo can still restore.
+    return this.rows.map((r) => r.hash).concat(this.edits.map((e) => e.row.hash));
+  }
+  constructor(copy: Copy) {
+    super(copy.hashes);
+    this.saved = copy;
+    this.next = this.rows.length + 1;
+  }
+  get version() {
+    return this.saved.version;
+  }
+  changes = $derived.by(() => {
+    const retained = new Set<number>();
+    const changes: {
+      key: number;
+      label: string;
+      detail: string;
+      kind: 'added' | 'removed' | 'moved' | 'missing' | 'replaced';
+    }[] = [];
+    const seen = new Map<string, number>();
+    this.rows.forEach((r, i) => {
+      const label = this.maps[r.hash]?.title || short(r.hash);
+      const n = (seen.get(r.hash) ?? 0) + 1;
+      seen.set(r.hash, n);
+      retained.add(r.original);
+      if (!r.original)
+        changes.push({ key: r.key, label, kind: 'added', detail: 'Added at ' + (i + 1) });
+      else if (this.saved.hashes[r.original - 1] !== r.hash)
+        changes.push({
+          key: r.key,
+          label,
+          kind: 'replaced',
+          detail:
+            'Replaced ' +
+            short(this.saved.hashes[r.original - 1]!) +
+            ' at position ' +
+            (i + 1) +
+            ' · ' +
+            (this.maps[r.hash]?.difficulty ?? short(r.hash)),
+        });
+      else if (r.moved && r.original !== i + 1)
+        changes.push({
+          key: r.key,
+          label,
+          kind: 'moved',
+          detail: 'Moved ' + r.original + ' → ' + (i + 1) + (n > 1 ? ' · Occurrence ' + n : ''),
+        });
+      if (!this.maps[r.hash] && this.ready)
+        changes.push({
+          key: -r.key,
+          label: 'Missing difficulty kept',
+          kind: 'missing',
+          detail:
+            short(r.hash) +
+            (r.original === i + 1
+              ? ' · Position ' + r.original
+              : ' · ' + (r.original || 'New') + ' → ' + (i + 1)),
+        });
+    });
+    this.saved.hashes.forEach((h, i) => {
+      if (!retained.has(i + 1))
+        changes.push({
+          key: i + 1,
+          label: this.maps[h]?.title || short(h),
+          kind: 'removed',
+          detail: 'Removed from ' + (i + 1),
+        });
+    });
+    return changes.sort((a, b) => Number(a.kind === 'missing') - Number(b.kind === 'missing'));
+  });
   private apply(change: Change, undo = false) {
     const { row, from, to } = change;
     const rows = this.rows.slice();
@@ -193,7 +200,7 @@ export class Draft {
     this.rows = rows;
     this.selected = (rows[to] ?? rows[Math.min(from, rows.length - 1)])?.key ?? 0;
     this.edits = undo ? this.edits.slice(0, -1) : [...this.edits, change];
-    if (change.replacement) {
+    if (change.replacement || (!row.original && (from < 0 || to < 0))) {
       const index = this.view.visible.findIndex((x) => x.row.key === row.key);
       if (index >= 0) this.page = Math.floor(index / this.size);
       else {

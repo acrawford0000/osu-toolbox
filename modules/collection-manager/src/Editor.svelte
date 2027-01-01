@@ -19,11 +19,14 @@
   } from '@osu-toolbox/ui';
   import Track from './Track.svelte';
   import { sorts, stamp, sourceName, type Row, type Draft } from './draft.svelte';
-  import type { Manager, Source } from './desktop';
+  import type { Session } from './session.svelte';
+  import Browser from './Browser.svelte';
+  import GroupToggle from './GroupToggle.svelte';
   let {
-    api,
+    s,
     d,
-    sources,
+    preview,
+    visible,
     save,
     history,
     browse,
@@ -32,9 +35,10 @@
     edit,
     undoEdit,
   }: {
-    api: Manager;
+    s: Session;
     d: Draft;
-    sources: Source[];
+    preview?: (revision: string) => void;
+    visible: boolean;
     save: () => void;
     history: () => void;
     browse: (row?: Row) => void;
@@ -43,6 +47,26 @@
     undoEdit: () => void;
     edit: (action: () => void) => Promise<void>;
   } = $props();
+  const browsing = $derived(s.screen === 'browse');
+  // The left list stays mounted. Review and search have independent side offsets.
+  const searchPositions = {
+    get main() {
+      return d.positions.main;
+    },
+    set main(value: number) {
+      d.positions.main = value;
+    },
+    get side() {
+      return s.browser.side;
+    },
+    set side(value: number) {
+      s.browser.side = value;
+    },
+  };
+  function review() {
+    s.go('editor');
+    void tick().then(() => document.getElementById('add-beatmap')?.focus());
+  }
   let position = $state(''),
     moving = $state(false),
     details = $state(false),
@@ -108,7 +132,7 @@
 </PageHeader>
 <Layout kind="pair">
   <SearchField
-    quick
+    quick={!browsing}
     label="Find an entry"
     compact
     placeholder={'Find an entry in ' + d.version.name}
@@ -152,16 +176,27 @@
           ? 'Descending'
           : 'Ascending'}
     </Button>
-    <Button variant="outline" disabled={busy || d.rows.length >= 100000} onclick={() => browse()}>
-      <Icon name="ListPlus" />Add beatmap
-    </Button>
+    {#if browsing}
+      <Button variant="outline" disabled={busy} onclick={review}>
+        <Icon name="ArrowLeft" />Review changes
+      </Button>
+    {:else}
+      <Button
+        id="add-beatmap"
+        variant="outline"
+        disabled={busy || d.rows.length >= 100000}
+        onclick={() => browse()}
+      >
+        <Icon name="ListPlus" />Add beatmap
+      </Button>
+    {/if}
   </Layout>
 </Layout>
 <SplitCollection
-  positions={d.positions}
+  positions={browsing ? searchPositions : d.positions}
   inset
   label="Collection entries"
-  sideLabel="Review changes"
+  sideLabel={browsing ? 'Installed beatmaps' : 'Review changes'}
 >
   {#snippet heading()}
     <Layout kind="row">
@@ -192,10 +227,13 @@
     {#if d.sort !== 'order' || d.desc}<Note>Numbers show entry positions</Note>{/if}
   {/snippet}
   {#each d.view.visible.slice(start, start + d.size) as { row, pos, map } (row.key)}
-    {@const key = map?.setKey}
-    {@const group = key ? d.view.sets.get(key) : undefined}
     <Track
-      {api}
+      api={s.api}
+      {preview}
+      media={{
+        id: 'entry-' + row.key,
+        label: 'Entry ' + pos + ' · ' + map?.title + ' · ' + map?.difficulty,
+      }}
       {map}
       hash={row.hash}
       {pos}
@@ -203,23 +241,11 @@
       selected={row.key === d.selected}
       select={() => (d.selected = row.key)}
       detail={!row.original || !map?.installations.includes(d.version.source)
-        ? sourceName(map, sources)
+        ? sourceName(map, s.sources)
         : ''}
     >
       {#snippet actions()}
-        {#if key && group && group[0]?.row.key === row.key}
-          <Button
-            size="sm"
-            variant="secondary"
-            aria-expanded={!d.collapsed.has(key)}
-            aria-label={(d.collapsed.has(key) ? 'Expand ' : 'Collapse ') + map?.title}
-            onclick={() => d.toggle(key)}
-          >
-            <Icon name={d.collapsed.has(key) ? 'ChevronRight' : 'ChevronDown'} />{new Set(
-              group.map((x) => x.row.hash),
-            ).size} difficulties
-          </Button>
-        {/if}
+        <GroupToggle entries={d} {row} />
         {#if !map && d.ready}<Badge variant="warning">Missing · Kept</Badge>
         {:else if !row.original}<Badge variant="success">Added</Badge>
         {:else if row.moved && row.original !== pos}<Badge>Moved {row.original} → {pos}</Badge>{/if}
@@ -335,69 +361,81 @@
       </Note>{/if}
     {#if notice}<Note live>{notice}</Note>{/if}
   {/snippet}
-  {#snippet sideHeading()}<LabelValue size="large">Changes</LabelValue><Badge variant="secondary">
-      {d.version.count} → {d.rows.length} entries
-    </Badge>{/snippet}
+  {#snippet sideHeading()}
+    {#if browsing}
+      <LabelValue size="large">Installed beatmaps</LabelValue>
+      <Button size="sm" variant="outline" disabled={busy} onclick={review}>Back to copy</Button>
+    {:else}<LabelValue size="large">Changes</LabelValue><Badge variant="secondary">
+        {d.version.count} → {d.rows.length} entries
+      </Badge>{/if}{/snippet}
   {#snippet side()}
-    <Layout kind="frame">
-      <Layout kind="inset">
-        {#each d.changes.slice(0, limit) as change (change.key)}
-          <Layout kind="item">
-            <Layout kind="line">
-              <LabelValue
-                tone={change.kind === 'added'
-                  ? 'positive'
-                  : change.kind === 'removed'
-                    ? 'negative'
-                    : 'accent'}
-              >
-                <Icon
-                  name={change.kind === 'added'
-                    ? 'Plus'
+    {#if browsing}
+      <Browser {s} {d} {preview} {visible} />
+    {:else}
+      <Layout kind="frame">
+        <Layout kind="inset">
+          {#each d.changes.slice(0, limit) as change (change.key)}
+            <Layout kind="item">
+              <Layout kind="line">
+                <LabelValue
+                  tone={change.kind === 'added'
+                    ? 'positive'
                     : change.kind === 'removed'
-                      ? 'Minus'
-                      : change.kind === 'missing'
-                        ? 'CircleAlert'
-                        : 'ArrowRight'}
-                />
-              </LabelValue>
-              <LabelValue>{change.label}</LabelValue>
+                      ? 'negative'
+                      : 'accent'}
+                >
+                  <Icon
+                    name={change.kind === 'added'
+                      ? 'Plus'
+                      : change.kind === 'removed'
+                        ? 'Minus'
+                        : change.kind === 'missing'
+                          ? 'CircleAlert'
+                          : 'ArrowRight'}
+                  />
+                </LabelValue>
+                <LabelValue>{change.label}</LabelValue>
+              </Layout>
+              <Note>
+                {change.detail}{change.kind === 'missing' ? ' · MD5 retained' : ''}
+              </Note>
             </Layout>
-            <Note>
-              {change.detail}{change.kind === 'missing' ? ' · MD5 retained' : ''}
-            </Note>
-          </Layout>
-        {:else}<Note>
-            {d.dirty
-              ? 'The original positions are unchanged.'
-              : 'Add or remove beatmaps to see the changes here.'}
-          </Note>{/each}
-        {#if limit < d.changes.length}<Button variant="outline" onclick={() => (limit += 20)}>
-            Show more changes
-          </Button>{/if}
-        <Note>Sorting and collapsing never change the saved order.</Note>
+          {:else}<Note>
+              {d.dirty
+                ? 'The original positions are unchanged.'
+                : 'Add or remove beatmaps to see the changes here.'}
+            </Note>{/each}
+          {#if limit < d.changes.length}<Button variant="outline" onclick={() => (limit += 20)}>
+              Show more changes
+            </Button>{/if}
+          <Note>Sorting and collapsing never change the saved order.</Note>
+        </Layout>
       </Layout>
-    </Layout>
+    {/if}
   {/snippet}
   {#snippet sideFooter()}
-    <Panel title="Back up and save" icon="History" compact>
-      <Note>
-        Toolbox will back up all {d.version.count} saved entries before replacing this local copy.
-      </Note>
-      <LabelValue tone="muted" size="small">
-        Saved {stamp(d.version.savedAt)} · Version {d.version.version}
-      </LabelValue>
-      <Button disabled={!d.dirty || busy} onclick={save}>
-        <Icon name="Copy" />Save local copy
-      </Button>
-      <Button
-        variant="ghost"
-        disabled={busy}
-        onclick={() => (d.dirty ? (discard = true) : reload())}
-      >
-        {d.dirty ? 'Discard and reload…' : 'Reload copy'}
-      </Button>
-    </Panel>
+    {#if browsing}
+      <Note live>{d.rows.length} entries · Repeated difficulties are kept.</Note>
+    {:else}
+      <Panel title="Back up and save" icon="History" compact>
+        <Note>
+          Toolbox will back up all {d.version.count} saved entries before replacing this local copy.
+        </Note>
+        <LabelValue tone="muted" size="small">
+          Saved {stamp(d.version.savedAt)} · Version {d.version.version}
+        </LabelValue>
+        <Button disabled={!d.dirty || busy} onclick={save}>
+          <Icon name="Copy" />Save local copy
+        </Button>
+        <Button
+          variant="ghost"
+          disabled={busy}
+          onclick={() => (d.dirty ? (discard = true) : reload())}
+        >
+          {d.dirty ? 'Discard and reload…' : 'Reload copy'}
+        </Button>
+      </Panel>
+    {/if}
   {/snippet}
 </SplitCollection>
 <Modal
@@ -430,7 +468,7 @@
 >
   <Layout kind="inset">
     {#if info}<LabelValue>{info.artist} · {info.difficulty} · {info.mapper}</LabelValue><Note>
-        {sourceName(info, sources)}
+        {sourceName(info, s.sources)}
       </Note>{/if}
     <LabelValue>MD5 {selected?.hash}</LabelValue>
   </Layout>
