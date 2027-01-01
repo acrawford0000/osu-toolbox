@@ -10,6 +10,7 @@ pub(crate) use audio::Spectrum;
 pub use audio::{skin_sound_wave, valid_skin_sample, waveform, waveform_peaks};
 mod metadata;
 mod resources;
+pub(crate) use resources::Video;
 mod samples;
 mod skin;
 #[cfg(test)]

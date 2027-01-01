@@ -340,6 +340,10 @@ fn atom(kind: &[u8; 4], payload: &[u8]) -> Vec<u8> {
 }
 
 fn track(kind: &[u8; 4], width: u16, height: u16) -> Vec<u8> {
+    track_with_media(kind, width, height, &[])
+}
+
+fn track_with_media(kind: &[u8; 4], width: u16, height: u16, media: &[u8]) -> Vec<u8> {
     let mut header = [0u8; 84];
     header[76..78].copy_from_slice(&width.to_be_bytes());
     header[80..82].copy_from_slice(&height.to_be_bytes());
@@ -349,7 +353,7 @@ fn track(kind: &[u8; 4], width: u16, height: u16) -> Vec<u8> {
         b"trak",
         &[
             atom(b"tkhd", &header),
-            atom(b"mdia", &atom(b"hdlr", &handler)),
+            atom(b"mdia", &[atom(b"hdlr", &handler), media.to_vec()].concat()),
         ]
         .concat(),
     )
@@ -619,4 +623,103 @@ fn inspection_distinguishes_a_silent_window_from_too_little_audio() {
             _ => panic!("unexpected spectrum {spectrum:?}"),
         }
     }
+}
+
+#[test]
+fn video_evidence_reads_track_headers_and_tolerates_invalid_optional_tables() {
+    let mut short = [0u8; 24];
+    short[12..16].copy_from_slice(&8000_u32.to_be_bytes());
+    short[16..20].copy_from_slice(&12_000_u32.to_be_bytes());
+    let mut long = [0u8; 36];
+    long[0] = 1;
+    long[20..24].copy_from_slice(&48000_u32.to_be_bytes());
+    long[24..32].copy_from_slice(&96_000_u64.to_be_bytes());
+    let media = |header: &[u8], sample: &[u8]| {
+        let mut description = vec![0, 0, 0, 0, 0, 0, 0, 1];
+        description.extend_from_slice(sample);
+        [
+            atom(b"mdhd", header),
+            atom(b"minf", &atom(b"stbl", &atom(b"stsd", &description))),
+        ]
+        .concat()
+    };
+    let mut tracks = track_with_media(b"vide", 1280, 720, &media(&short, &atom(b"avc1", &[0; 78])));
+    tracks.extend(track_with_media(
+        b"soun",
+        0,
+        0,
+        &media(&long, &atom(b"mp4a", &[0; 28])),
+    ));
+    short[16..20].fill(255);
+    tracks.extend(track_with_media(
+        b"vide",
+        540,
+        960,
+        &media(&short, b"broken"),
+    ));
+    long[20..24].fill(0);
+    tracks.extend(track_with_media(
+        b"soun",
+        0,
+        0,
+        &media(&long, &atom(b"bad\n", &[0; 28])),
+    ));
+    let bytes = [atom(b"ftyp", b"isom"), atom(b"moov", &tracks)].concat();
+    let out = inspect(
+        &[difficulty(0, "Hard", "Video,0,\"test.mp4\"", "")],
+        &[asset("test.mp4", &bytes)],
+    );
+    assert_eq!(out.media["test.mp4"], "MP4 · 540 × 960 · audio track");
+    assert_eq!(issues(&out, "CheckAudioInVideo").len(), 1);
+    assert_eq!(issues(&out, "CheckVideoResolution").len(), 1);
+    let video = serde_json::to_value(&out.videos["test.mp4"]).unwrap();
+    assert_eq!(video["video_tracks"], 2);
+    assert_eq!(video["audio_tracks"], 2);
+    let rows = &video["tracks"];
+    assert_eq!(rows[0]["sample_entry"], "avc1");
+    assert_eq!(rows[0]["duration_ms"], 1500);
+    assert_eq!(rows[1]["sample_entry"], "mp4a");
+    assert_eq!(rows[1]["duration_ms"], 2000);
+    for row in [&rows[2], &rows[3]] {
+        assert!(row["duration_ms"].is_null());
+        assert!(row["sample_entry"].is_null());
+    }
+}
+
+#[test]
+fn video_evidence_caps_display_without_hiding_late_audio_or_large_tracks() {
+    let mut tracks = track(b"vide", 640, 360).repeat(8);
+    tracks.extend(track(b"vide", 1920, 1080));
+    tracks.extend(track(b"soun", 0, 0));
+    let bytes = [atom(b"ftyp", b"isom"), atom(b"moov", &tracks)].concat();
+    let out = inspect(
+        &[difficulty(0, "Hard", "Video,0,\"test.mp4\"", "")],
+        &[asset("test.mp4", &bytes)],
+    );
+    assert_eq!(issues(&out, "CheckAudioInVideo").len(), 1);
+    assert_eq!(issues(&out, "CheckVideoResolution").len(), 1);
+    let video = serde_json::to_value(&out.videos["test.mp4"]).unwrap();
+    assert_eq!(video["tracks"].as_array().unwrap().len(), 8);
+    assert_eq!(video["video_tracks"], 9);
+    assert_eq!(video["audio_tracks"], 1);
+}
+
+#[test]
+fn video_evidence_does_not_mix_headers_across_media_boxes() {
+    let mut header = [0u8; 24];
+    header[12..16].copy_from_slice(&1000_u32.to_be_bytes());
+    header[16..20].copy_from_slice(&8500_u32.to_be_bytes());
+    let track = track(b"vide", 1280, 720);
+    let split = atom(
+        b"trak",
+        &[&track[8..], &atom(b"mdia", &atom(b"mdhd", &header))].concat(),
+    );
+    let bytes = [atom(b"ftyp", b"isom"), atom(b"moov", &split)].concat();
+    let out = inspect(
+        &[difficulty(0, "Hard", "Video,0,\"test.mp4\"", "")],
+        &[asset("test.mp4", &bytes)],
+    );
+    assert_eq!(out.media["test.mp4"], "MP4 · 1280 × 720 · no audio track");
+    let video = serde_json::to_value(&out.videos["test.mp4"]).unwrap();
+    assert!(video["tracks"][0]["duration_ms"].is_null());
 }

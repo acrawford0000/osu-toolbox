@@ -7,6 +7,7 @@ pub(crate) use chart::pack_chart;
 pub use chart::pool_chart;
 pub(crate) use chart::{asset, visit_references};
 mod bundle;
+pub(crate) mod collection;
 pub(crate) mod mirrors;
 pub(crate) use bundle::{Bundle, installed_chart};
 use rusqlite::{Connection, OptionalExtension, params};

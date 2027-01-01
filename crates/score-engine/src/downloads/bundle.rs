@@ -47,6 +47,16 @@ impl Bundle {
     }
 
     fn validate(path: &Path, set: u32, hash: &str) -> Result<Self, String> {
+        Self::matching(path, set, &[hash], || false).map(|(bundle, _)| bundle)
+    }
+
+    // Validate the archive once for every requested exact revision in a set.
+    pub(super) fn matching(
+        path: &Path,
+        set: u32,
+        hashes: &[&str],
+        cancelled: impl Fn() -> bool,
+    ) -> Result<(Self, HashSet<String>), String> {
         let file = osu_media::open_file(path).map_err(|_| INVALID)?;
         if set == 0 || file.metadata().map_err(|_| INVALID)?.len() > MAX_ARCHIVE {
             return Err(INVALID.into());
@@ -60,8 +70,12 @@ impl Bundle {
         let mut names = HashSet::new();
         let mut audio = Vec::new();
         let mut target = None;
+        let mut matched = HashSet::new();
         let mut remaining = MAX_ARCHIVE;
         for index in 0..source.len() {
+            if cancelled() {
+                return Err("Cancelled".into());
+            }
             let mut entry = source.by_index(index).map_err(|_| INVALID)?;
             let path = safe_entry(entry.name())?;
             if entry.is_symlink() {
@@ -124,15 +138,18 @@ impl Bundle {
                             .ok_or(INVALID)?
                             .join(meta.audio.ok_or(INVALID)?),
                     );
-                    if meta.hash == hash {
-                        target = Some(bytes)
+                    if hashes.contains(&meta.hash.as_str()) {
+                        if target.is_none() {
+                            target = Some((bytes, meta.hash.clone()));
+                        }
+                        matched.insert(meta.hash);
                     }
                 }
             } else if std::io::copy(&mut input, member).map_err(|_| INVALID)? != size {
                 return Err(INVALID.into());
             }
         }
-        let chart = target.ok_or(
+        let (chart, hash) = target.ok_or(
             "This mapset lacks the exact replay revision. Locate the original difficulty.",
         )?;
         if audio
@@ -146,12 +163,19 @@ impl Bundle {
         if file.metadata().map_err(|_| STORAGE)?.len() > MAX_ARCHIVE {
             return Err(INVALID.into());
         }
-        Ok(Self {
-            archive: output.into_temp_path(),
-            chart,
-            set,
-            hash: hash.to_owned(),
-        })
+        Ok((
+            Self {
+                archive: output.into_temp_path(),
+                chart,
+                set,
+                hash,
+            },
+            matched,
+        ))
+    }
+
+    pub(super) fn size(&self) -> Option<u64> {
+        self.archive.metadata().ok().map(|m| m.len())
     }
 
     pub(crate) fn install(&self, db: &Path, songs: &Path) -> Result<(), String> {

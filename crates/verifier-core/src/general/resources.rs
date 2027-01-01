@@ -472,7 +472,12 @@ fn inspect(id: &'static str, path: &str, assets: &Assets<'_>, shared: bool, out:
             }
             return;
         }
-        if let Some((width, height, audio)) = mp4_tracks(bytes) {
+        let inspect_tracks = out.videos.len() < 64 && !assets.ambiguous.contains(path);
+        if let Some(((width, height), video)) = mp4_tracks(bytes, inspect_tracks) {
+            let audio = video.audio_tracks > 0;
+            if inspect_tracks {
+                out.videos.insert(name.clone(), video);
+            }
             let sound = if audio {
                 "audio track"
             } else {
@@ -571,14 +576,86 @@ fn inspect(id: &'static str, path: &str, assets: &Assets<'_>, shared: bool, out:
     }
 }
 
+#[derive(Debug, Default, serde::Serialize)]
+pub(crate) struct Video {
+    video_tracks: usize,
+    audio_tracks: usize,
+    tracks: Vec<Track>,
+}
+
+#[derive(Debug, serde::Serialize)]
+struct Track {
+    // Audio tracks have no display dimensions.
+    dimensions: Option<(u32, u32)>,
+    duration_ms: Option<u32>,
+    sample_entry: Option<String>,
+}
+
+// Read mdhd media ticks, independent of movie edits and presentation time.
+fn duration_ms(data: &[u8]) -> Option<u32> {
+    let (position, duration) = match data.first()? {
+        0 if data.len() >= 24 => {
+            let ticks = u32::from_be_bytes(data[16..20].try_into().ok()?);
+            (12, u64::from((ticks != u32::MAX).then_some(ticks)?))
+        }
+        1 if data.len() >= 36 => {
+            let ticks = u64::from_be_bytes(data[24..32].try_into().ok()?);
+            (20, (ticks != u64::MAX).then_some(ticks)?)
+        }
+        _ => return None,
+    };
+    let scale = u32::from_be_bytes(data[position..position + 4].try_into().ok()?);
+    let ms = (u128::from(duration) * 1000).checked_div(u128::from(scale))?;
+    u32::try_from(ms).ok()
+}
+
+// Optional boxes share a separate, small budget. An unreadable description
+// must never suppress a resolution or audio-track finding.
+fn child<'a>(mut data: &'a [u8], name: &[u8; 4], budget: &mut u32) -> Option<&'a [u8]> {
+    let mut found = None;
+    while !data.is_empty() {
+        let (kind, body) = next_box(&mut data, budget)?;
+        if kind == name && found.replace(body).is_some() {
+            return None;
+        }
+    }
+    found
+}
+
+fn sample_entry(minf: &[u8], budget: &mut u32) -> Option<String> {
+    let table = child(minf, b"stbl", budget)?;
+    let description = child(table, b"stsd", budget)?;
+    if description.get(..4)? != [0; 4] {
+        return None;
+    }
+    let count = u32::from_be_bytes(description.get(4..8)?.try_into().ok()?);
+    if !(1..=32).contains(&count) {
+        return None;
+    }
+    let mut entries = &description[8..];
+    let mut first = None;
+    for _ in 0..count {
+        let (kind, entry) = next_box(&mut entries, budget)?;
+        if entry.len() < 8 || !kind.iter().all(|c| c.is_ascii_graphic() || *c == b' ') {
+            return None;
+        }
+        first.get_or_insert(kind);
+    }
+    if !entries.is_empty() {
+        return None;
+    }
+    let name = std::str::from_utf8(first?).ok()?;
+    (!name.trim().is_empty()).then(|| name.to_owned())
+}
+
 // The Symphonia demuxers do not expose video dimensions. Reading only the
 // movie/track/media headers avoids allocating any sample tables or frame data.
-fn mp4_tracks(bytes: &[u8]) -> Option<(u32, u32, bool)> {
+fn mp4_tracks(bytes: &[u8], inspect: bool) -> Option<((u32, u32), Video)> {
     let mut top = bytes;
     let mut budget = 16_384_u32;
-    let mut width = 0;
-    let mut height = 0;
-    let mut audio = false;
+    let mut optional = 512_u32;
+    let mut summary = None;
+    let mut video = Video::default();
     while !top.is_empty() {
         let (kind, mut movie) = next_box(&mut top, &mut budget)?;
         if kind != b"moov" {
@@ -591,6 +668,11 @@ fn mp4_tracks(bytes: &[u8]) -> Option<(u32, u32, bool)> {
             }
             let mut dimensions = None;
             let mut handler = None;
+            let mut media_header = None;
+            let mut media_info = None;
+            let mut saw_media = false;
+            let mut ambiguous_header = false;
+            let mut ambiguous_info = false;
             while !track.is_empty() {
                 let (kind, mut data) = next_box(&mut track, &mut budget)?;
                 match kind {
@@ -606,31 +688,61 @@ fn mp4_tracks(bytes: &[u8]) -> Option<(u32, u32, bool)> {
                         dimensions = Some((w, h));
                     }
                     b"mdia" => {
+                        // Do not join a handler from one media box to another's metadata.
+                        ambiguous_header |= saw_media;
+                        ambiguous_info |= saw_media;
+                        saw_media = true;
                         while !data.is_empty() {
                             let (kind, body) = next_box(&mut data, &mut budget)?;
-                            if kind == b"hdlr" {
-                                handler = Some(body.get(8..12)?);
+                            match kind {
+                                b"hdlr" => {
+                                    let duplicate = handler.replace(body.get(8..12)?).is_some();
+                                    ambiguous_header |= duplicate;
+                                    ambiguous_info |= duplicate;
+                                }
+                                b"mdhd" => ambiguous_header |= media_header.replace(body).is_some(),
+                                b"minf" => ambiguous_info |= media_info.replace(body).is_some(),
+                                _ => {}
                             }
                         }
                     }
                     _ => {}
                 }
             }
-            match handler? {
-                b"soun" => audio = true,
+            let dimensions = match handler? {
+                b"soun" => {
+                    video.audio_tracks += 1;
+                    None
+                }
                 b"vide" => {
                     let (w, h) = dimensions?;
                     if w == 0 || h == 0 {
                         return None;
                     }
-                    width = width.max(w);
-                    height = height.max(h);
+                    video.video_tracks += 1;
+                    // Use a real track, prioritizing any rule violation. Independent
+                    // width and height maxima could invent a nonexistent resolution.
+                    if summary.is_none() || w > 1280 || h > 720 {
+                        summary = Some((w, h));
+                    }
+                    Some((w, h))
                 }
-                _ => {}
+                _ => continue,
+            };
+            if inspect && video.tracks.len() < 8 {
+                video.tracks.push(Track {
+                    dimensions,
+                    duration_ms: media_header
+                        .filter(|_| !ambiguous_header)
+                        .and_then(duration_ms),
+                    sample_entry: media_info
+                        .filter(|_| !ambiguous_info)
+                        .and_then(|body| sample_entry(body, &mut optional)),
+                });
             }
         }
     }
-    (width > 0 && height > 0).then_some((width, height, audio))
+    Some((summary?, video))
 }
 
 fn next_box<'a>(input: &mut &'a [u8], budget: &mut u32) -> Option<(&'a [u8], &'a [u8])> {

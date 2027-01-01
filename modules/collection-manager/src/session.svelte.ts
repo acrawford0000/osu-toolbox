@@ -1,6 +1,14 @@
 import { tick } from 'svelte';
 import { playback, type CollectionInfo } from '@osu-toolbox/ui';
-import type { Copy, Manager, Version, Difficulty, Source, SourcePage } from './desktop';
+import type {
+  Copy,
+  Manager,
+  Version,
+  Difficulty,
+  Source,
+  SourcePage,
+  DownloadEntry,
+} from './desktop';
 import { Draft, EntryList, type Row } from './draft.svelte';
 import type { Checked } from './ids';
 
@@ -57,6 +65,7 @@ export class Session {
   private generation = 0;
   stopped = false;
   exchanging = false;
+  downloading = false;
   backup = $state.raw<{ name: string; hashes: string[] }[]>();
   ids = $state<ImportList>();
   backupIndex = $state('0');
@@ -150,7 +159,15 @@ export class Session {
     }
   }
   async cancel() {
-    if (this.exchanging) {
+    if (this.downloading) {
+      this.stopped = true;
+      this.progress = 'Stopping…';
+      try {
+        await this.api.cancelDownload();
+      } catch (e) {
+        this.error = String(e);
+      }
+    } else if (this.exchanging) {
       this.stopped = true;
       try {
         await this.api.cancelOsdb();
@@ -292,6 +309,93 @@ export class Session {
     this.replacing = undefined;
     if (this.screen === 'editor' || this.screen === 'browse') this.screen = 'sources';
     this.note = 'This copy is no longer available.';
+  }
+  async download(d: Draft, hashes: string[]) {
+    if (
+      this.busy ||
+      d !== this.draft ||
+      !d.ready ||
+      !hashes.length ||
+      hashes.length > 32 ||
+      hashes.some((hash) => !d.unresolved.includes(hash))
+    )
+      return;
+    await this.run('Downloading missing maps', async () => {
+      const before = d.downloads;
+      const epoch = ++this.generation;
+      this.downloading = true;
+      this.progress = 'Choose a folder outside osu!';
+      let polling = false;
+      const apply = (rows: DownloadEntry[]) => {
+        if (rows.length !== hashes.length || rows.some((row, index) => row.hash !== hashes[index]))
+          return false;
+        const next = { ...before };
+        for (const row of rows) next[row.hash] = row;
+        d.downloads = next;
+        return true;
+      };
+      const timer = setInterval(async () => {
+        if (polling || this.stopped) return;
+        polling = true;
+        try {
+          const rows = await this.api.downloadProgress();
+          if (
+            !rows ||
+            !this.downloading ||
+            this.stopped ||
+            epoch !== this.generation ||
+            !apply(rows)
+          )
+            return;
+          const complete = rows.filter((row) =>
+            ['saved', 'installed', 'failed', 'stopped'].includes(row.phase),
+          );
+          this.progress = complete.length + ' / ' + hashes.length + ' difficulties checked';
+        } catch {
+          // A missed status update cannot replace the worker's final reply.
+        } finally {
+          polling = false;
+        }
+      }, 450);
+      try {
+        const result = await this.api.downloadMaps(hashes);
+        if (!result) {
+          d.downloads = before;
+          this.note = 'Download cancelled. This copy is unchanged.';
+          return;
+        }
+        if (!apply(result))
+          throw Error('Incomplete download report. Check the chosen folder before retrying.');
+        d.retryAfter = hashes.at(-1) ?? '';
+        const saved = result.filter((row) => row.phase === 'saved');
+        const files = new Set(saved.map((row) => row.detail)).size;
+        const failed = result.filter(
+          (row) => row.phase === 'failed' || row.phase === 'stopped',
+        ).length;
+        this.note =
+          (this.stopped ? 'Download stopped. ' : '') +
+          saved.length +
+          (saved.length === 1 ? ' exact revision in ' : ' exact revisions in ') +
+          files +
+          (files === 1 ? ' package · ' : ' packages · ') +
+          failed +
+          (failed === 1 ? ' needs retry. ' : ' need retry. ') +
+          (files
+            ? 'Import saved .osz files in osu!, then choose Refresh & recheck.'
+            : failed
+              ? 'Inspect a missing entry for details.'
+              : 'Choose Refresh & recheck to update this copy.');
+      } catch (error) {
+        d.downloads = before;
+        throw error;
+      } finally {
+        clearInterval(timer);
+        this.downloading = false;
+      }
+    });
+    await tick();
+    if (!this.error && this.visible() && this.draft === d)
+      document.getElementById('download-missing')?.focus();
   }
   async refresh(recheck?: Draft) {
     await this.run('Refreshing all sources', async () => {
@@ -455,6 +559,11 @@ export class Session {
       const next = new Draft(result);
       if (!restore) {
         next.maps = d.maps;
+        const retained = new Set(result.hashes);
+        next.downloads = Object.fromEntries(
+          Object.entries(d.downloads).filter(([hash]) => retained.has(hash)),
+        );
+        next.retryAfter = d.retryAfter;
         next.ready = d.ready;
         next.selected = d.current + 1;
         next.sort = d.sort;

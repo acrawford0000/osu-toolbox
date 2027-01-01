@@ -44,9 +44,9 @@ pub(super) enum Finished {
 }
 // One downloader per provider keeps priority strict even when a higher
 // priority source is spacing requests. All routes share the same scheduler.
-type Routes = Arc<[Arc<Downloader>]>;
+pub(super) type Routes = Arc<[Arc<Downloader>]>;
 
-fn routes(mirrors: Vec<Mirror>) -> Result<Routes, String> {
+pub(super) fn routes(mirrors: Vec<Mirror>) -> Result<Routes, String> {
     let scheduler = SchedulerHandle::new();
     mirrors
         .into_iter()
@@ -60,8 +60,18 @@ enum Job {
     Import,
 }
 
+impl Job {
+    fn oversize(self, ctl: &Controller) {
+        // Persistent score batches pause together. One bad provider must not
+        // stop an explicit collection job or prevent its next mirror attempt.
+        if matches!(self, Self::Batch) {
+            ctl.pause.store(true, Ordering::Release);
+        }
+    }
+}
+
 async fn transfer_ordered(
-    routes: &Routes,
+    routes: &[Arc<Downloader>],
     job: Job,
     id: u32,
     dir: &Path,
@@ -76,7 +86,7 @@ async fn transfer_ordered(
         // A batch can be paused while waiting on its last provider. A game
         // import holds a destination grant and must return for explicit retry.
         let skip_cooldown = more || matches!(job, Job::Import);
-        match transfer(route.clone(), id, dir, ctl, out, skip_cooldown).await {
+        match transfer(route.clone(), id, dir, ctl, out, skip_cooldown, job).await {
             Ok(()) => return,
             Err(last) if !more && !ctl.pause.load(Ordering::Acquire) => {
                 let _ = out.send(last);
@@ -93,6 +103,7 @@ async fn transfer(
     ctl: &Controller,
     out: &tokio::sync::mpsc::UnboundedSender<Event>,
     skip_cooldown: bool,
+    job: Job,
 ) -> Result<(), Event> {
     let failure = |error| Event::BeatmapsetFailed {
         beatmapset_id: id,
@@ -109,6 +120,7 @@ async fn transfer(
     let mut terminal = None;
     let mut completed = false;
     let mut cooling = false;
+    let mut oversized = false;
     loop {
         if ctl.pause.load(Ordering::Acquire) {
             session.cancel();
@@ -120,6 +132,7 @@ async fn transfer(
             },
             event=events.next()=>{
                 let Some(event)=event else{break};
+                if oversized {continue;}
                 match &event {
                     Event::BeatmapsetFailed{..}|Event::BeatmapsetSkipped{..}=>{terminal=Some(event);continue;},
                     Event::BeatmapsetCompleted{..}=>completed=true,
@@ -127,7 +140,8 @@ async fn transfer(
                     Event::BeatmapsetDeferred{reason,..} if skip_cooldown && *reason!=osu_downloader::DeferReason::Spacing=>{cooling=true;session.skip_rate_limited();},
                     Event::Progress{downloaded_bytes,total_bytes,..} => {
                         if *downloaded_bytes > MAX_ARCHIVE || total_bytes.is_some_and(|n| n > MAX_ARCHIVE) {
-                            ctl.pause.store(true, Ordering::Release);
+                            job.oversize(ctl);
+                            oversized = true;
                             session.cancel();
                         }
                     }
@@ -139,6 +153,11 @@ async fn transfer(
         }
     }
     session.wait().await.map_err(failure)?;
+    if oversized {
+        return Err(failure(osu_downloader::Error::Network(
+            "Archive exceeds the download size limit".into(),
+        )));
+    }
     if completed || ctl.pause.load(Ordering::Acquire) {
         Ok(())
     } else {
@@ -468,6 +487,18 @@ pub(super) fn one_set_with(id: u32, dir: &Path, mirrors: Vec<Mirror>) -> Result<
     if mirrors.is_empty() {
         return Err(super::mirrors::NONE.into());
     }
+    let routes = routes(mirrors).map_err(|_| "Could not start the mapset downloader.")?;
+    one_set_on(id, dir, &routes, &Controller::default())
+}
+
+// Keep the scheduler and cancellation handle for a whole collection job. The
+// caller can also retry a different provider after an exact-revision mismatch.
+pub(super) fn one_set_on(
+    id: u32,
+    dir: &Path,
+    routes: &[Arc<Downloader>],
+    ctl: &Controller,
+) -> Result<PathBuf, String> {
     const ERROR: &str = "Could not download this mapset. Check your connection and retry.";
     std::thread::scope(|scope| {
         scope
@@ -477,11 +508,9 @@ pub(super) fn one_set_with(id: u32, dir: &Path, mirrors: Vec<Mirror>) -> Result<
                     .build()
                     .map_err(|_| ERROR)?;
                 runtime.block_on(async {
-                    let routes = routes(mirrors).map_err(|_| ERROR)?;
-                    let ctl = Controller::default();
                     let (sender, mut events) = tokio::sync::mpsc::unbounded_channel();
                     let run = async {
-                        transfer_ordered(&routes, Job::Import, id, dir, &ctl, &sender).await;
+                        transfer_ordered(routes, Job::Import, id, dir, ctl, &sender).await;
                         drop(sender);
                     };
                     let receive = async {
@@ -513,4 +542,17 @@ pub(super) fn one_set_with(id: u32, dir: &Path, mirrors: Vec<Mirror>) -> Result<
             .join()
             .map_err(|_| ERROR)?
     })
+}
+
+#[cfg(test)]
+mod size_tests {
+    use super::*;
+    #[test]
+    fn oversized_import_keeps_mirror_fallback_and_later_sets_available() {
+        let ctl = Controller::default();
+        Job::Import.oversize(&ctl);
+        assert!(!ctl.pause.load(Ordering::Acquire));
+        Job::Batch.oversize(&ctl);
+        assert!(ctl.pause.load(Ordering::Acquire));
+    }
 }

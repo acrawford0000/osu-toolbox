@@ -17,6 +17,8 @@
 
 ## Current work
 
+- **[Missing-map recovery](../collection-manager.md#download-missing-maps)** uses the common downloader and explicit external-folder grants. Disposable loopback checks cover same-set grouping, fallback for partial archives, exact revisions, game folder rejection, cancellation and existing filenames. The Toolbox fixture covers a filtered dirty copy, disabled mirrors, folder cancellation, retry, saved progress across Home and Save, and rechecking after a simulated install. The native WebView picker, actual provider availability and post-import game checks remain open. Keep the private score recovery queue independent.
+
 - **Toolbox editor** The approved C split keeps the selected local copy beside installed-map search. Add keeps the filtered results open. Review changes restores the save panel. Game previews use the same grouped projection as copies. The targeted browser fixture covers independent collapse across source batches, exact Auto from both panes, a Home return and save with recovery. Physical desktop checks remain open.
 - **Installed-map search** The picker sends typed base comparisons with the existing order and scope. The Toolbox browser fixture covers numeric terms, missing values, sorting and clearing with an open draft. The separate draft text search keeps its existing semantics.
 - **Fresh discovery rehearsal** Before editing, an isolated reviewer traced `Profile::beatmaps` and `Profile::collection_maps`, `osu_media::safe_file` and `open_file`, `Profile::song_bytes`, the stable and lazer collection readers and `Profile::collection_copies`. Search for `collection` as well as `database` to find all owners.

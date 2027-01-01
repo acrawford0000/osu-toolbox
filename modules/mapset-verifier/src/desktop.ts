@@ -77,6 +77,15 @@ export type Report = {
     detail?: string | null;
     references?: { maps: number[]; shared: boolean };
     spectrum?: Spectrum;
+    video?: {
+      video_tracks: number;
+      audio_tracks: number;
+      tracks: {
+        dimensions: [number, number] | null;
+        duration_ms: number | null;
+        sample_entry: string | null;
+      }[];
+    };
   }[];
   issues: Issue[];
   states: [string, number | null, string | null][];

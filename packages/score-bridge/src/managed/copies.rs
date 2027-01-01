@@ -13,6 +13,7 @@ use tauri_plugin_dialog::{DialogExt, MessageDialogButtons};
 pub(super) struct Guard {
     lease: std::sync::Mutex<Option<tokio::sync::RwLockReadGuard<'static, ()>>>,
     asking: AtomicBool,
+    recovery: std::sync::Mutex<std::sync::Weak<score_engine::CollectionDownload>>,
     exchange: std::sync::Mutex<std::sync::Weak<AtomicBool>>,
 }
 
@@ -64,6 +65,15 @@ pub enum Request {
         /// Exact difficulty revisions in requested order.
         hashes: Vec<String>,
     },
+    /// Save checked archives to a folder selected by the native picker.
+    DownloadMaps {
+        /// Missing MD5 revisions, including any pinned by imported collections.
+        hashes: Vec<String>,
+    },
+    /// Read this window's current download state.
+    DownloadProgress,
+    /// Stop this window's missing-map request.
+    CancelDownload,
     /// List local versions for one copy.
     History {
         /// Opaque identity of the selected collection or local copy.
@@ -137,6 +147,8 @@ pub enum Output {
     Entries(Page),
     /// Resolve exact installed revisions.
     Maps(Vec<Map>),
+    /// Exact download outcomes and path-free package names.
+    Downloads(Vec<score_engine::DownloadEntry>),
     /// Validated imported collections.
     Preview(Vec<score_engine::collection_copies::exchange::Preview>),
     /// Published filename without the selected folder.
@@ -172,6 +184,56 @@ pub async fn collection_manager(window: Window, request: Request) -> Reply<Outpu
         window.state::<Managed>().copies.set(dirty)?;
         return Ok(Output::Guard);
     }
+    if matches!(request, Request::DownloadProgress | Request::CancelDownload) {
+        let job = window
+            .state::<Managed>()
+            .copies
+            .recovery
+            .lock()
+            .map_err(|_| super::PICKER_BUSY)?
+            .upgrade();
+        if let Some(job) = job {
+            if matches!(request, Request::CancelDownload) {
+                job.cancel();
+            }
+            return Ok(Output::Downloads(job.progress()));
+        }
+        return Ok(Output::Guard);
+    }
+    if let Request::DownloadMaps { hashes } = request {
+        let job = std::sync::Arc::new(score_engine::CollectionDownload::new(&hashes)?);
+        {
+            let state = window.state::<Managed>();
+            let mut slot = state
+                .copies
+                .recovery
+                .lock()
+                .map_err(|_| super::PICKER_BUSY)?;
+            if slot.upgrade().is_some() {
+                return Err("A collection download is already in progress.");
+            }
+            *slot = std::sync::Arc::downgrade(&job);
+        }
+        return media_library(window, move |profile, state, window| {
+            let selected = {
+                let _picker = state.picker.try_lock().map_err(|_| super::PICKER_BUSY)?;
+                super::folder(window, "Save verified .osz packages outside osu!")?
+            };
+            let Some(folder) = selected else {
+                return Ok(Output::Guard);
+            };
+            let home = window
+                .path()
+                .app_local_data_dir()
+                .map_err(|_| super::STORAGE)?;
+            let registry = score_engine::FolderRegistry::open(&super::shared_home(&home))
+                .map_err(|_| super::STORAGE)?;
+            profile
+                .download_collection(&job, &registry, &folder)
+                .map(Output::Downloads)
+        })
+        .await;
+    }
     let token = if matches!(
         request,
         Request::CancelOsdb | Request::PreviewOsdb | Request::ExportOsdb { .. }
@@ -199,7 +261,10 @@ pub async fn collection_manager(window: Window, request: Request) -> Reply<Outpu
     };
     media_library(window, move |p, state, window| {
         match request {
-            Request::Guard { .. } => Ok(Output::Guard),
+            Request::Guard { .. }
+            | Request::DownloadMaps { .. }
+            | Request::DownloadProgress
+            | Request::CancelDownload => Ok(Output::Guard),
             Request::List => p.collection_copies().map(Output::Versions),
             Request::Page {
                 id,

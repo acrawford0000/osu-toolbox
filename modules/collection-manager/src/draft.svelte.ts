@@ -1,4 +1,4 @@
-import type { Copy, Difficulty } from './desktop';
+import type { Copy, Difficulty, DownloadEntry } from './desktop';
 export type Row = { key: number; hash: string; original: number; moved?: boolean };
 type Change = { row: Row; from: number; to: number; replacement?: string };
 export const sorts = ['artist', 'title', 'difficulty'].map((value) => ({
@@ -109,6 +109,12 @@ export class EntryList {
 
 export class Draft extends EntryList {
   readonly saved: Copy;
+  downloads = $state.raw<Record<string, DownloadEntry>>({});
+  retryAfter = $state('');
+  unresolved = $derived.by(() => {
+    if (!this.ready || !this.missingOnly) return [];
+    return [...new Set(this.rows.filter((row) => !this.maps[row.hash]).map((row) => row.hash))];
+  });
   private next = 1;
   private edits = $state.raw<Change[]>([]);
   dirty = $derived(this.edits.length > 0);

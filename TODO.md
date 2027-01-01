@@ -43,7 +43,7 @@ See the [search behavior plan](docs/search.md) for supported scopes, owners and 
 ### High priority — [Collection Manager](docs/collection-manager.md)
 
 - [ ] Exercise the text list, .osdb v8 and stable collection.db pickers in the native Toolbox. Check WebView cancellation on a multi-batch import.
-- [ ] Offer **Download missing maps** through the shared downloader and alternate mirrors. Deduplicate mapsets, show per-map progress and retries, verify each exact difficulty, then refresh the catalog and recheck the collection.
+- [ ] Verify [Download missing maps](docs/collection-manager.md#download-missing-maps) in native windows. Check the folder picker, retry with changed mirror settings and exact catalog recheck after manual import in each client.
 - [ ] Let users manage the selected game collection directly. Support creating, renaming and deleting collections, adding and removing difficulties, and saving changes back to osu!stable and osu!lazer without first creating a Toolbox copy. Verify that changes appear in the game after reopening it. Keep local copies available as an option.
 - [ ] Verify a safe save path for each client using disposable fixtures. Show the destination and proposed changes, detect concurrent edits, back up before writing and test recovery. Explain any read-only state and how to resolve it.
 
@@ -63,7 +63,7 @@ See the [search behavior plan](docs/search.md) for supported scopes, owners and 
 ### [Mapset Verifier](docs/mapset-verifier.md)
 
 - [ ] Before declaring parity, test editor seeking and client selection on supported systems, compare object selectors, secondary timestamps, criteria, thresholds and evidence on broader maps, and verify Vorbis and video fixtures. Review every exception and eligibility difference.
-- [ ] Extend the file inspector with richer video evidence. Verify reference filtering and opening spectra in the desktop WebView. Measure cold and warm rechecks on large sets before adding incremental caches.
+- [ ] Verify reference filtering, opening spectra and MP4 track details in the desktop WebView. Measure cold and warm rechecks on large sets before adding incremental caches.
 - [ ] Evaluate the 45 additional beta checks and later ranking criteria separately.
 
 ### [Player Progress](docs/osu-chart.md)

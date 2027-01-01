@@ -20,6 +20,18 @@ After installing a difficulty, choose **Missing only** → **Refresh & recheck**
 
 To use a different difficulty, select the numbered missing entry and choose **Replace…**. Search installed beatmaps, choose a candidate and compare both MD5s and the position. **Cancel** returns to search. **Back to copy** leaves the draft untouched. **Replace entry** changes only that occurrence. If the original has returned or the candidate is unavailable, replacement stops. Review the change or **Undo** before saving.
 
+### Download missing maps
+
+Choose **Missing only → Download missing maps** to review the entire draft, including entries hidden by search. **Choose folder & download** opens a native picker. Select a folder outside the game. Cancelling the picker leaves the draft and files untouched. Offline editing and manual replacement remain available without a connection.
+
+Each batch checks up to 32 distinct MD5s. Toolbox checks the installed catalog and locally known mapset IDs first. Unknown hashes go to the [shared osu! connection](shared-api.md). Only mapset IDs go to the [enabled mirrors](toolbox.md#choose-beatmap-mirrors). Requests follow their saved order. A transfer covers all requested difficulties in that set. If some exact hashes are missing, enabled fallback providers can supply those revisions in another package. The downloaded .osz files can contain additional difficulties. A newer difficulty never replaces a missing hash in your copy.
+
+The native worker validates set IDs, chart bytes, audio references and archive paths before saving. Packages omit videos. Existing files are never overwritten. Each batch saves at most 1 GiB, with a 300 MiB archive limit. For larger copies, repeat the action for the next batch. The score download queue stays separate.
+
+Inspect an entry to see a saved filename or failure reason and retry that difficulty. **Cancel** stops pending work and keeps completed packages. **Retry failed or stopped** uses the current mirror settings. Progress stays with the open draft across Home and ordinary saves. Reloading the draft or restarting Toolbox clears this temporary status.
+
+Import saved packages into osu! yourself. Choose **Refresh & recheck** after import. A saved package stays marked missing until the approved catalog contains the exact revision. The editor never installs a package or writes to a game folder.
+
 ## Backups and recovery
 
 **Copy history** opens the current copy. **Backups & restore** includes a copy picker. Choose a previous version by timestamp, inspect its ordered rows, then cancel or **Restore local copy**. Save or discard a draft first. Restore appends a new version and preserves the prior head, so you can restore it again. A stale version, failed write or damaged backup blocks replacement. Keep the draft open to retry a transient failure. Reloading a newer version from another window requires discarding your local changes.

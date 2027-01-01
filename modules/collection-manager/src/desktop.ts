@@ -38,6 +38,21 @@ export type IdMatch = {
   title: string;
   difficulty: string;
 };
+export type DownloadEntry = {
+  hash: string;
+  set: number | null;
+  phase:
+    | 'waiting'
+    | 'lookingUp'
+    | 'queued'
+    | 'downloading'
+    | 'verifying'
+    | 'saved'
+    | 'installed'
+    | 'failed'
+    | 'stopped';
+  detail: string;
+};
 export interface Manager {
   sources(): Promise<Source[]>;
   collections(): Promise<CollectionInfo[]>;
@@ -61,6 +76,9 @@ export interface Manager {
   read(id: string, version: number): Promise<Copy>;
   page(id: string, revision: string, offset: number): Promise<SourcePage>;
   maps(hashes: string[], source: string): Promise<Difficulty[]>;
+  downloadMaps(hashes: string[]): Promise<DownloadEntry[] | null>;
+  downloadProgress(): Promise<DownloadEntry[] | null>;
+  cancelDownload(): Promise<void>;
   checkIds(source: string, ids: number[]): Promise<IdMatch[]>;
   create(id: string, revision: string, name: string): Promise<Copy>;
   createFromHashes(name: string, hashes: string[]): Promise<Copy>;
