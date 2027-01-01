@@ -241,6 +241,9 @@
     autoSong = false;
     await tick();
     if (media !== lobbyMedia || !artwork) return;
+    studio.song = media.title;
+    studio.stats = '';
+    studio.cover = media.cover;
     artwork.stage(media);
     controls?.focus();
     controls?.scrollIntoView({ block: 'nearest' });

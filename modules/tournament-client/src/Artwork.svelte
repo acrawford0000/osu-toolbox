@@ -145,9 +145,6 @@
   export function stage(media: LobbyMedia) {
     stop();
     activeMap = '';
-    studio.song = media.title;
-    studio.stats = '';
-    studio.cover = media.cover;
     if (media.audio) {
       track(media.audio);
       loaded = media;
