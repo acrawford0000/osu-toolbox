@@ -100,7 +100,10 @@ export function judgeMania(map: Beatmap, replay: Replay, field: Playfield) {
       // Stable protects an early hit until that hit's own start.
       const accepted = stable ? down < deadline : down <= deadline && down < next;
       const expired = !stable && down >= next ? Math.min(deadline, down) : deadline;
-      if (!accepted && expired > end) continue;
+      // CanBeHit includes the last Meh instant. An export can stop there
+      // without a release or press proving a miss. Keep forced misses when a
+      // press on the next note closes this one at that same time.
+      if (!accepted && (expired > end || (!stable && expired === end && down > end))) continue;
       const head = accepted
         ? strike(down, grade(w, down - o.time + inputOffset(replay, keys[key]!)), down - o.time)
         : strike(single ? firstFrame(expired) : expired, 0);
@@ -120,7 +123,9 @@ export function judgeMania(map: Beatmap, replay: Replay, field: Playfield) {
       const expiry = o.end + bound;
       const tailStart = o.end - Math.floor(tail.meh);
       const headClose = o.time + Math.floor(w.meh);
-      const lastDown = stable ? expiry : Math.min(next, o.end + tail.meh);
+      // Lazer can regrip through the normal Meh window, never at or after
+      // the next note's start. Only the release gets the 1.5x lenience.
+      const regripEnd = o.end + tail.meh;
       // In short holds, the head and release windows overlap. A key
       // already up when the head window closes cannot recover the tail.
       if (single && down > headClose && headClose >= tailStart && firstFrame(headClose) < down) {
@@ -129,9 +134,10 @@ export function judgeMania(map: Beatmap, replay: Replay, field: Playfield) {
       }
       let missedAt = expiry;
       const firstPress = key;
-      while (key < keys.length && edgeTime(key) < lastDown) {
-        const press = edgeTime(key),
-          release = edgeTime(key + 1);
+      while (key < keys.length) {
+        const press = edgeTime(key);
+        if (stable ? press >= expiry : press >= next || press > regripEnd) break;
+        const release = edgeTime(key + 1);
         // Lazer lets an already judged hold share a regrip with the next
         // head. Column.OnNewResult only closes earlier notes on a hit.
         const shared =
@@ -161,7 +167,7 @@ export function judgeMania(map: Beatmap, replay: Replay, field: Playfield) {
             nextTick += 100;
           }
         }
-        if (release >= expiry) {
+        if (stable ? release >= expiry : release > expiry) {
           if (single) {
             // Stable stops accepting releases at late OK, but grades a
             // continuous hold at the first update through the 50 window.
@@ -182,7 +188,7 @@ export function judgeMania(map: Beatmap, replay: Replay, field: Playfield) {
             if (!stable) trace.breakOrder = edgeOrder(shared ? key + 1 : key - 1);
             if (shared) break;
           }
-          if (scoreV2 && delta >= -tail.meh * 1.5 && edgeTime(key) >= lastDown && expiry <= end) {
+          if (scoreV2 && delta >= -tail.meh * 1.5 && edgeTime(key) >= expiry && expiry <= end) {
             trace.tail = strike(expiry, 1, delta);
             break;
           }
@@ -213,7 +219,8 @@ export function judgeMania(map: Beatmap, replay: Replay, field: Playfield) {
         }
         break;
       }
-      if (!trace.tail && missedAt <= end) trace.tail = strike(missedAt, 0);
+      if (!trace.tail && (stable ? missedAt <= end : missedAt < end))
+        trace.tail = strike(missedAt, 0);
       if (stable && trace.tail) unlocked = o.time;
     }
   }
