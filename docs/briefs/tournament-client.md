@@ -12,6 +12,8 @@ The operator can start with just a difficulty ID. Round storage is separate from
 
 The operator chose official clients on the broadcast PC. Stable uses osu!tourney, copyable multiplayer commands, BanchoBot slot import and optional local tosu or historical lookup. Lazer uses a room link and optional explicit referee connection through the existing OAuth client. Only the host adds referees. Keep private room data out of outputs. Always require the operator to pick a game window. Preserve offline scoring and both local output methods. Pairing is an opt-in experiment only.
 
+In Toolbox the custom room timer and game start delay are independent. Timer presets send immediately in a connected lazer room. Starting play still requires confirmation, including a zero-second start. Stable prepares commands only. Group the staged mappool selector by the same mod groups as the desk, preserving duplicate difficulty slots. No map selection alone should send a command or change the scene.
+
 The lobby tests use fixture data in both hosts and synthetic SignalR responses. Verify role restrictions, room changes, loss recovery, team assignments and real-world latency in a supervised tournament before claiming live parity.
 
 ## Earlier direct spectating experiment
@@ -47,6 +49,8 @@ Next, rehearse with permission in a live room and OBS. The [guide](../tournament
 User delegated choice explicitly, without waiting for approval. Reviewed fictional 1440 × 900 Explorer Dark renders in ignored .toolbox-work/{A,B,C}.png. Ranked **1 A operator desk**, paired fields beside preview and full-width results, **2 C broadcast monitor**, larger audience view used in the detached window. B ledger separates live controls. Independent visual review found no gate blocker. Label projections as drafts and test cramped names. Backend review recommends fixed scoreboard preview ID and existing restricted IPC. Product review found no shared match operation and recommends manual adjudication, zero scores, tie replay and stable capture title.
 
 ## Acceptance
+
+Toolbox exports a local JSON report from recorded map results only. Keep scores ordered by displayed teams, ties in play order and winner names current after corrections. A storage conflict uses the visible copy and warns beside the download. Browser checks cover offline intermission, swapped sides, a tie, a corrected winner, draft exclusion and narrow layout. Verify download handling in packaged WebViews. Warmup logging remains open pending a decision on retention, correction and inclusion in results. Existing scoring counts each recorded non-tie toward the series.
 
 - [Guide](../tournament-client.md) and [both-host tests](../../tests/tournament-client.spec.ts). Browser runs passed offline scoring, side changes, zero and tie handling, pause and reload, correction, clean output and theme updates, Back, corrupted saves, 390 px wrapping and grouped Home cards. Independent model probe covered 384 awarded rounds. All nine launcher assets reviewed.
 - Workflow and component reviews prompted stale-save checks, focus recovery, map-aware correction labels and session isolation. Visual review confirmed A in both hosts and prompted a narrow-table scroll hint. Backend review prompted UUID validation, fullscreen and connection expiry. No imported Rust or direct API calls.

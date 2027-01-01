@@ -20,6 +20,9 @@
     hideSide = false,
     overlay,
     fullActions,
+    enterFullscreen,
+    fullscreenTimeline,
+    fullscreenError,
     background = '',
     dim = 0.55,
     skinHud = false,
@@ -30,6 +33,7 @@
     markers = [],
     selected = -1,
     density = [],
+    difficulty,
     format,
     seek,
     scrub,
@@ -45,7 +49,7 @@
   }: {
     canvas?: HTMLCanvasElement;
     side?: Snippet;
-    controls: Snippet;
+    controls: Snippet<[boolean]>;
     timelineAction?: Snippet;
     inputStrip?: Snippet;
     floating?: { label: string; x: number; y: number; move: (x: number, y: number) => void };
@@ -55,6 +59,10 @@
     timelineOnly?: boolean;
     overlay?: Snippet;
     fullActions?: Snippet;
+    /** Leave undefined to retain the standard controls for other layouts. */
+    fullscreenTimeline?: boolean;
+    enterFullscreen?: () => Promise<() => Promise<void>>;
+    fullscreenError?: (message: string) => void;
     background?: string;
     dim?: number;
     skinHud?: boolean;
@@ -65,6 +73,8 @@
     markers?: Marker[];
     selected?: number;
     density?: number[];
+    /** Relative strain over equal time bins normalized to the map's peak. */
+    difficulty?: number[];
     format: (t: number, precise?: boolean) => string;
     seek: (t: number) => void;
     scrub: (value: boolean) => void;
@@ -86,7 +96,25 @@
   let lastJump = $state.raw<{ index: number; markers: Marker[] }>();
   const hasBreaks = $derived(markers.some((marker) => marker.kind === 'break'));
   const visible = $derived(groupMarkers(markers, duration, railWidth));
+  const uid = $props.id();
+  const played = uid + '-played';
+  const soloFull = $derived(full && fullscreenTimeline !== undefined);
+  const collapsed = $derived(compact && !soloFull);
+  const strain = $derived(waveform && !soloFull ? undefined : difficulty);
   let plot = $derived.by(() => {
+    if (strain?.length) {
+      const step = 1200 / strain.length;
+      return (
+        'M0 44' +
+        strain
+          .map(
+            (n, i) =>
+              'L' + ((i + 0.5) * step).toFixed(1) + ' ' + (43 - 40 * Math.sqrt(n)).toFixed(1),
+          )
+          .join('') +
+        'L1200 44Z'
+      );
+    }
     const max = Math.max(1, ...density);
     return density
       .map((n, i) => {
@@ -101,26 +129,79 @@
       scrub(false);
     }
   }
+  let release = $state.raw<() => Promise<void>>();
+  let changing = false;
+  let mounted = false;
   onMount(() => {
+    mounted = true;
     function change() {
-      full = document.fullscreenElement === outer;
+      if (!release) full = document.fullscreenElement === outer;
     }
+    const observer = new MutationObserver(() => {
+      if (release && !document.documentElement.hasAttribute('data-window-fullscreen')) {
+        release = undefined;
+        full = false;
+      }
+    });
+    observer.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ['data-window-fullscreen'],
+    });
     document.addEventListener('fullscreenchange', change);
     return () => {
+      mounted = false;
+      observer.disconnect();
       document.removeEventListener('fullscreenchange', change);
+      if (!changing) void release?.().catch(() => {});
       finish();
     };
   });
-  async function fullscreen() {
-    if (full) {
-      if (document.fullscreenElement === outer) await document.exitFullscreen();
-      full = false;
-    } else {
-      try {
-        await outer.requestFullscreen();
-      } catch {
-        full = true;
+  // Native fullscreen has no browser top layer. Keep Tab and screen readers
+  // inside the expanded workspace, restoring existing inert states on exit.
+  $effect(() => {
+    if (!release) return;
+    const hidden: HTMLElement[] = [];
+    for (
+      let node: HTMLElement = outer;
+      node.parentElement && node !== document.body;
+      node = node.parentElement
+    ) {
+      for (const sibling of node.parentElement.children) {
+        if (sibling !== node && sibling instanceof HTMLElement && !sibling.inert) {
+          hidden.push(sibling);
+          sibling.inert = true;
+        }
       }
+    }
+    return () => {
+      for (const element of hidden) element.inert = false;
+    };
+  });
+  async function fullscreen() {
+    if (changing) return;
+    changing = true;
+    try {
+      if (release) {
+        await release();
+        release = undefined;
+        full = false;
+      } else if (document.fullscreenElement === outer) {
+        await document.exitFullscreen();
+      } else if (enterFullscreen) {
+        const restore = await enterFullscreen();
+        if (!mounted) return await restore();
+        release = restore;
+        full = true;
+      } else {
+        await outer.requestFullscreen();
+      }
+    } catch {
+      if (mounted)
+        fullscreenError?.(
+          full ? 'Could not leave fullscreen. Try F11.' : 'Could not enter fullscreen. Try F11.',
+        );
+    } finally {
+      changing = false;
     }
   }
 </script>
@@ -130,12 +211,24 @@
   onpointercancel={finish}
   onblur={finish}
   onkeydown={(e) => {
-    if (e.key === 'Escape' && full) void fullscreen();
+    if (
+      e.key === 'Escape' &&
+      full &&
+      !e.repeat &&
+      !e.defaultPrevented &&
+      !document.querySelector(
+        'dialog[open],:is([role="dialog"],[role="alertdialog"],[role="menu"],[role="listbox"]):not([data-state="closed"])',
+      )
+    ) {
+      e.preventDefault();
+      void fullscreen();
+    }
   }}
 />
 <div
   bind:this={outer}
   data-view={mode}
+  data-replay-expanded={release ? true : undefined}
   class={['replay-workspace', hideTimeline && 'roomy', full && 'fullscreen', skinHud && 'skin-hud']}
 >
   {#if floating && readout}
@@ -189,8 +282,11 @@
     </div>
   {/if}
   {#if !full}{@render inputStrip?.()}{/if}
-  {#if !hideTimeline}
-    <section aria-label="Replay timeline" class={['tape', { compact }]}>
+  {#if soloFull ? fullscreenTimeline : !hideTimeline}
+    <section
+      aria-label="Replay timeline"
+      class={['tape', { compact: collapsed, overlay: soloFull }]}
+    >
       {#if mode !== 'theater' && !full && !compact}
         <div
           class="flex flex-wrap justify-between items-center gap-2 text-xs text-muted-foreground"
@@ -199,29 +295,33 @@
             <strong class="text-foreground text-sm">Replay timeline</strong>{summary}
           </div>
           <span class="flex items-center gap-2">
-            {waveform ? 'Waveform' : 'Object density'} · {format(duration - position)} remaining
+            {waveform ? 'Waveform' : strain ? 'Difficulty' : 'Object density'} · {format(
+              duration - position,
+            )} remaining
             {@render timelineAction?.()}
           </span>
         </div>
       {/if}
       <div class="flex items-center gap-3">
-        <Button
-          variant="ghost"
-          size="icon-sm"
-          aria-expanded={!compact}
-          aria-label={compact ? 'Expand timeline' : 'Collapse timeline'}
-          title={compact ? 'Expand timeline' : 'Collapse timeline'}
-          onclick={() => (compact = !compact)}
-        >
-          <Icon name={compact ? 'ChevronDown' : 'ChevronUp'} />
-        </Button>
-        {#if compact || mode === 'theater' || full}{@render timelineAction?.()}{/if}
+        {#if !soloFull}
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            aria-expanded={!compact}
+            aria-label={compact ? 'Expand timeline' : 'Collapse timeline'}
+            title={compact ? 'Expand timeline' : 'Collapse timeline'}
+            onclick={() => (compact = !compact)}
+          >
+            <Icon name={compact ? 'ChevronDown' : 'ChevronUp'} />
+          </Button>
+          {#if compact || mode === 'theater' || full}{@render timelineAction?.()}{/if}
+        {/if}
         <div class="min-w-0 flex-1">
           <div
             bind:clientWidth={railWidth}
             class={['relative seek-wrapper', { marked: visible.length > 0, breaks: hasBreaks }]}
           >
-            {#if compact}
+            {#if collapsed}
               <div class="rail">
                 <div class="h-full rounded-full bg-primary" style:width={progress + '%'}></div>
               </div>
@@ -233,17 +333,19 @@
                 preserveAspectRatio="none"
               >
                 <defs>
-                  <clipPath id="played"><rect x="0" width={progress * 12} height="44" /></clipPath>
+                  <clipPath id={played}><rect x="0" width={progress * 12} height="44" /></clipPath>
                 </defs>
-                <path stroke="currentColor" stroke-width="2.4" stroke-linecap="round" d={plot} />
-                <path
-                  class="text-primary"
+                <g
+                  fill={strain ? 'currentColor' : 'none'}
+                  fill-opacity="0.48"
                   stroke="currentColor"
-                  stroke-width="2.4"
+                  stroke-width={strain ? 1.3 : 2.4}
                   stroke-linecap="round"
-                  d={plot}
-                  clip-path="url(#played)"
-                />
+                  stroke-linejoin="round"
+                >
+                  <path d={plot} />
+                  <path class="text-primary" d={plot} clip-path={'url(#' + played + ')'} />
+                </g>
               </svg>
             {/if}
             {#if loopStart !== undefined}<div
@@ -256,10 +358,14 @@
                 style:left={(loopEnd / duration) * 100 + '%'}
               ></div>{/if}
             <div class="needle" style:left={progress + '%'}></div>
+            {#if strain && !collapsed}
+              <span id={uid + '-description'} class="sr-only">Relative difficulty over time</span>
+            {/if}
             <input
               type="range"
               class="seek"
               aria-label="Replay position"
+              aria-describedby={strain && !collapsed ? uid + '-description' : undefined}
               aria-valuetext={format(position)}
               min="0"
               max={duration}
@@ -309,7 +415,7 @@
                     ? 'top-0 border-warning text-warning aria-pressed:bg-warning'
                     : [
                         'bottom-0 border-destructive text-destructive aria-pressed:bg-destructive',
-                        !compact && 'translate-y-1/3',
+                        !collapsed && 'translate-y-1/3',
                       ],
                 ]}
                 style={'left:' +
@@ -344,7 +450,9 @@
               </Button>
             {/each}
           </div>
-          {#if !compact}<div class="mt-2 flex justify-between text-[11px] text-muted-foreground">
+          {#if !compact && !soloFull}<div
+              class="mt-2 flex justify-between text-[11px] text-muted-foreground"
+            >
               {#each [0, 1, 2, 3, 4, 5, 6] as tick (tick)}<span>
                   {format((tick * duration) / 6, duration < 6000)}
                 </span>{/each}
@@ -355,7 +463,7 @@
         <InputTimeline {lanes} {position} {format} />
       {/if}
       <div class="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
-        {@render controls()}
+        {@render controls(soloFull)}
         <div class="flex items-center gap-2">
           <Icon name="Volume2" /><input
             type="range"
@@ -449,7 +557,7 @@
     border: none;
     border-radius: 0;
   }
-  .skin-hud.fullscreen .tape {
+  .skin-hud.fullscreen .tape:not(.overlay) {
     position: absolute;
     inset: auto 0 0;
     opacity: 0;
@@ -495,6 +603,19 @@
     border: 1px solid var(--border);
     border-radius: 0.9rem;
     padding: 0.9rem 1.1rem;
+  }
+  .tape.overlay {
+    align-self: center;
+    width: min(100%, 46rem);
+    gap: 0.55rem;
+    padding: 0.45rem 1rem;
+    margin-block: 0.25rem;
+  }
+  .overlay .seek-wrapper {
+    height: 2rem;
+  }
+  .overlay .seek-wrapper.breaks {
+    height: 2.4rem;
   }
   .tape.compact {
     gap: 0.45rem;

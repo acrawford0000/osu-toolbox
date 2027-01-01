@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { difficultyRequest } from './performance';
   import { Unlimited } from './unlimited';
   import { observeSurface } from './render-size';
   import TaikoInputs from './TaikoInputs.svelte';
@@ -60,6 +61,31 @@
   const analysisCursor = $derived(canAnalyze && p.analysisCursor);
   let map = $derived(p.map!);
   const session = $derived(panels.links.session);
+  let difficulty = $state.raw<number[]>();
+  let pendingChart = Promise.resolve();
+  $effect(() => {
+    difficulty = undefined;
+    const read = viewer.difficulty;
+    if (!read || p.layout === 'compare' || !map || !replay) return;
+    const request = difficultyRequest(map, replay, p.end);
+    if (!request) return;
+    // The native worker admits one graph at a time. Skip superseded charts
+    // in the queue and discard late responses without blocking playback.
+    let stale = false;
+    pendingChart = pendingChart.then(async () => {
+      if (stale) return;
+      try {
+        const bins = await read(request);
+        if (!stale && bins?.length === 600 && bins.every((n) => n >= 0 && n <= 1))
+          difficulty = bins;
+      } catch {
+        // Missing revisions and unsupported charts keep the density rail.
+      }
+    });
+    return () => {
+      stale = true;
+    };
+  });
 
   const comparingWindows = $derived(p.layout === 'compare' && session.rooms.length > 0);
   const lanes = $derived(
@@ -352,11 +378,15 @@
   background={p.background}
   dim={p.dim}
   mode={p.layout}
+  fullscreenTimeline={p.layout === 'compare' ? undefined : p.fullscreenTimeline}
+  enterFullscreen={p.layout === 'compare' ? undefined : viewer.enterFullscreen}
+  fullscreenError={(message) => (p.problem = message)}
   playing={p.playing}
   position={p.time}
   duration={p.end}
   markers={session.timeline}
   selected={session.timelineIndex}
+  {difficulty}
   density={p.showWave && p.waveform ? p.waveform : p.density}
   waveform={p.showWave}
   bind:compact={p.compactTimeline}
@@ -417,7 +447,12 @@
       </Layout>
     {/if}
   {/snippet}
-  {#snippet fullActions()}<ReplayMods {p} />{/snippet}
+  {#snippet fullActions()}
+    <ReplayMods {p} />
+    {#if recording && p.layout !== 'compare' && !p.fullscreenTimeline}
+      <Button variant="destructive" onclick={stop}>Stop recording</Button>
+    {/if}
+  {/snippet}
   {#snippet overlay()}
     <Layout kind="row">
       {#if p.layout !== 'study' && !p.floatingInputs}
@@ -439,8 +474,9 @@
       {#snippet actions()}<Detach {panels} name="inspector" />{/snippet}
     </Inspector>
   {/snippet}
-  {#snippet controls()}
+  {#snippet controls(minimal: boolean)}
     <ReplayTransport
+      {minimal}
       playing={p.playing}
       auto={p.replay?.auto}
       position={p.time}
@@ -453,53 +489,55 @@
       move={(dir) => session.moveTimeline(dir)}
     />
     <Layout kind="row">
-      {#if p.layout === 'theater'}<Button
-          variant="secondary"
-          size="sm"
-          onclick={() => (p.layout = 'study')}
-        >
-          <Icon name="PanelRightOpen" />Inspector
-        </Button>{/if}
-      <Button
-        variant="ghost"
-        size="sm"
-        onclick={() => {
-          p.a = p.time;
-          p.loop = false;
-          if (p.b !== undefined && p.b <= p.a) p.b = undefined;
-        }}
-      >
-        {p.a === undefined ? 'Set A' : 'A ' + stamp(p.a)}
-      </Button>
-      <Button
-        variant="ghost"
-        size="sm"
-        disabled={p.time <= (p.a ?? 0)}
-        onclick={() => {
-          p.a ??= 0;
-          p.b = p.time;
-          p.loop = false;
-        }}
-      >
-        {p.b === undefined ? 'Set B' : 'B ' + stamp(p.b)}
-      </Button>
-      <Button
-        variant={p.loop ? 'default' : 'secondary'}
-        size="sm"
-        aria-pressed={p.loop}
-        disabled={p.b === undefined}
-        onclick={() => p.toggleLoop()}
-      >
-        <Icon name="Repeat2" />Loop {p.loop ? 'on' : 'off'}
-      </Button>
-      {#if p.a !== undefined}<Button
+      {#if !minimal}
+        {#if p.layout === 'theater'}<Button
+            variant="secondary"
+            size="sm"
+            onclick={() => (p.layout = 'study')}
+          >
+            <Icon name="PanelRightOpen" />Inspector
+          </Button>{/if}
+        <Button
           variant="ghost"
-          size="icon-sm"
-          aria-label="Clear loop"
-          onclick={() => p.clearLoop()}
+          size="sm"
+          onclick={() => {
+            p.a = p.time;
+            p.loop = false;
+            if (p.b !== undefined && p.b <= p.a) p.b = undefined;
+          }}
         >
-          <Icon name="X" />
-        </Button>{/if}
+          {p.a === undefined ? 'Set A' : 'A ' + stamp(p.a)}
+        </Button>
+        <Button
+          variant="ghost"
+          size="sm"
+          disabled={p.time <= (p.a ?? 0)}
+          onclick={() => {
+            p.a ??= 0;
+            p.b = p.time;
+            p.loop = false;
+          }}
+        >
+          {p.b === undefined ? 'Set B' : 'B ' + stamp(p.b)}
+        </Button>
+        <Button
+          variant={p.loop ? 'default' : 'secondary'}
+          size="sm"
+          aria-pressed={p.loop}
+          disabled={p.b === undefined}
+          onclick={() => p.toggleLoop()}
+        >
+          <Icon name="Repeat2" />Loop {p.loop ? 'on' : 'off'}
+        </Button>
+        {#if p.a !== undefined}<Button
+            variant="ghost"
+            size="icon-sm"
+            aria-label="Clear loop"
+            onclick={() => p.clearLoop()}
+          >
+            <Icon name="X" />
+          </Button>{/if}
+      {/if}
       <Select compact label="Playback speed" options={rateOptions} bind:value={p.rate} />
       {#if recording}<Button variant="destructive" onclick={stop}>Stop recording</Button>{/if}
     </Layout>
@@ -538,6 +576,9 @@
         {/if}
       </DisplayOptions>
     </Layout>
+    {#if p.layout !== 'compare'}
+      <Checkbox label="Show timeline in fullscreen" bind:checked={p.fullscreenTimeline} />
+    {/if}
     <Checkbox
       label="Show input hold history in the main viewer"
       bind:checked={p.showInputHistory}
@@ -629,7 +670,9 @@
       </Layout>
       <Note>Set A and B up to two minutes apart to record a clip with audio.</Note>
       <Layout kind="between">
-        <Note>Timeline · {p.showWave ? 'Audio waveform' : 'Object density'}</Note>
+        <Note>
+          Timeline · {p.showWave ? 'Audio waveform' : difficulty ? 'Difficulty' : 'Object density'}
+        </Note>
         <Button
           size="sm"
           variant="outline"
@@ -643,7 +686,9 @@
           {p.readingWave
             ? 'Reading audio…'
             : p.showWave
-              ? 'Show object density'
+              ? difficulty
+                ? 'Show difficulty'
+                : 'Show object density'
               : 'Show audio waveform'}
         </Button>
       </Layout>

@@ -1,18 +1,36 @@
 import { invoke, isTauri } from '@tauri-apps/api/core';
 
 let pending = Promise.resolve();
-export function nativeFullscreen(action: 'read' | 'toggle' | 'exit') {
-  const result = pending.then(async () => {
-    const active = await invoke<boolean>('window_fullscreen', { action });
-    if (typeof active !== 'boolean') throw Error('Window fullscreen unavailable');
-    document.documentElement.toggleAttribute('data-window-fullscreen', active);
-    return active;
-  });
+async function apply(action: 'read' | 'toggle' | 'exit') {
+  const active = await invoke<boolean>('window_fullscreen', { action });
+  if (typeof active !== 'boolean') throw Error('Window fullscreen unavailable');
+  document.documentElement.toggleAttribute('data-window-fullscreen', active);
+  return active;
+}
+
+function serialize<T>(operation: () => Promise<T>) {
+  const result = pending.then(operation);
   pending = result.then(
     () => {},
     () => {},
   );
   return result;
+}
+
+export function nativeFullscreen(action: 'read' | 'toggle' | 'exit') {
+  return serialize(() => apply(action));
+}
+
+// Keep read + entry together in the same queue as the window shortcuts.
+// A stage opened over an already-fullscreen host must leave that host alone.
+export function enterReplayFullscreen() {
+  return serialize(async () => {
+    if (await apply('read')) return async () => {};
+    if (!(await apply('toggle'))) throw Error('Could not enter fullscreen');
+    return async () => {
+      if (await nativeFullscreen('exit')) throw Error('Could not exit fullscreen');
+    };
+  });
 }
 
 /** Install once per host window, before mounting either the app or a detached preview. */
@@ -56,7 +74,7 @@ export function installWindowFullscreen() {
         escape &&
         ((document.fullscreenElement && document.fullscreenElement !== root) ||
           document.querySelector(
-            'dialog[open],:is([role="dialog"],[role="alertdialog"],[role="menu"],[role="listbox"]):not([data-state="closed"])',
+            '[data-replay-expanded],dialog[open],:is([role="dialog"],[role="alertdialog"],[role="menu"],[role="listbox"]):not([data-state="closed"])',
           ) ||
           (native &&
             event.target instanceof Element &&

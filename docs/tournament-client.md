@@ -10,6 +10,12 @@ Open **Create → Tournament Client** in [Toolbox](toolbox.md). You can run a se
 4. **Undo last** returns a result to the inputs. Confirm replacement of an existing draft. **Correct** edits an older result and recalculates the series, including later map numbers. A change that would leave games after a win is blocked. Undo later results first.
 5. The first team to the displayed target wins. Recording stops until a correction or undo reopens the series. **New match** clears this match after confirmation, including the audience view. The layout stays selected.
 
+### Download recorded results
+
+After recording a map, choose **Download results (JSON)** in **Results**. The file contains the format, team names and series points, winner and recorded maps in play order. Each score pair follows the displayed team order, even after swapping sides. A tied map has no winner and keeps its map number for the replay. The series winner stays empty until a team wins.
+
+You can download while paused, offline or after the series ends. The file reflects the results visible in this window, including corrections and unsaved results. Check the warning if another window changed the save. The file excludes drafts, player links, lobby data, capture settings and broadcast layouts.
+
 ## Show the score
 
 Choose **Open scoreboard** to open a borderless 1920 × 1080 desktop window. Keep it windowed for exact pixels and use **Close scoreboard** in the operator desk to dismiss it. Capture the separate scoreboard window with [Window Capture](https://obsproject.com/kb/window-capture-sources). Use F11 or Alt+Enter for fullscreen. Horizontal shows paired sides, Stacked uses rows and Score strip puts a short overlay at the top for cropping. The strip is opaque. The window has no controls or private draft fields. Change Layout or the shared theme during play. The linked window updates automatically, even during intermission.
@@ -34,6 +40,12 @@ Choose **Lobby**, select the client and paste the numeric ID or the official mat
 2. The [room host](https://github.com/ppy/osu-server-spectator/blob/master/osu.Server.Spectator/Hubs/Referee/RefereeHub.cs#L286-L302) must already have added the owner of your OAuth client to a referee-enabled tournament room. The host can use **Players and referees → Add referee** with your numeric user ID. You cannot grant yourself access by entering the ID of a regular room.
 3. Choose **Connect as referee** and confirm. Toolbox uses your [saved OAuth client](shared-api.md) to obtain a separate native grant. The desk keeps one connection open and refreshes the roster. You can set timers, change the map, invite players, move teams, lock the room, start or abort play. Check the room before retrying an unconfirmed command. The [referee API](https://ppy.sh/osu-server-spectator/referee-hub-api.html) does not carry spectator video or chat.
 4. **Use lineup** imports named team members into the broadcast preview. Unresolved names show account IDs. Verify the order against the game. Hiding the lobby keeps your session connected. Disconnecting, starting a new series, returning to Toolbox or closing the app can also disconnect the same account's in-game spectator.
+
+**Room timers and match starts**
+
+- In a connected lazer room, the 30, 60, 90 and 120 second presets start a timer immediately. For another duration, enter 1–600 whole seconds under **Custom timer (seconds)** and choose **Start timer**. **Stop timer** ends the room timer.
+- **Start delay in seconds** controls the game separately. Choose 0–600 seconds, select **Start game** and confirm the room and delay. Zero starts immediately after confirmation. Use **Cancel countdown** for a pending match start.
+- For stable, choose **Start a timer** or **Schedule match start** in **Room command**. Select a preset or enter 1–3600 seconds. Review the command, copy it and send it yourself in the intended room.
 
 An import during setup starts the series with your format. For an existing series, it replaces player slots while keeping team names and recorded results. Stop capture and disconnect the score feed before replacing a lineup.
 
@@ -66,7 +78,7 @@ Open **Manage mappool** before setting up teams or from the Mappool screen. Name
 
 - **Paste links** accepts spreadsheet rows such as `NM1 12345` and `HD2 67890` with optional titles. Fix the numbered errors before adding rows. Each round holds up to 32 slots. Reuse the same map in different slots if needed.
 - **Look up titles online** requests the public difficulty files from osu! and records their mode and revision. Unavailable IDs stay in the pool. **Save round** keeps the current slots, statuses and artwork on this device. Load a saved round and **Reset picks and bans** to reuse it. Edit one slot to replace a map or reassign its ID to accept a new revision after checking it.
-- In **Open lobby**, choose the map command and **Choose from mappool**. Check the mode, especially for numeric IDs with no lookup. Preparing a command leaves the public scene and lobby untouched until you act.
+- In **Open lobby**, choose the map command and **Choose from mappool**. Slots are grouped by NM, HD, HR, DT, FM and TB. Check the mode, especially for numeric IDs with no lookup. Choose **Set beatmap** on lazer or **Copy command** on stable. Preparing a command leaves the public scene and lobby untouched until you act.
 - **Export** and **Host setup** can check one registered installation. Use **Refresh library and recheck** after adding maps or upgrading the catalog. This refresh scans approved sources. **Copy missing links** collects the problem slots. Check the chosen installation again before exporting.
 
 ### Export options

@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { json } from 'node:stream/consumers';
 const toolbox = 'http://127.0.0.1:' + (process.env.TOURNAMENT_TOOLBOX_PORT ?? '4420') + '/';
 const url = toolbox + '#tournament-client';
 const button = (page: Page, name: string) => page.getByRole('button', { name, exact: true });
@@ -31,6 +32,15 @@ test('Toolbox runs a local series and keeps the capture window in sync', async (
   const right = input(page, 'Orbit total');
   await expect(left).toBeFocused();
   const record = button(page, 'Record result');
+  const download = page.getByRole('link', { name: 'Download results (JSON)' });
+  await expect(download).toHaveCount(0);
+  async function report() {
+    const pending = page.waitForEvent('download');
+    await download.click();
+    const file = await pending;
+    expect(file.suggestedFilename()).toBe('Match results.json');
+    return json(await file.createReadStream());
+  }
   await click('Edit teams');
   await page.keyboard.press('Escape');
   await expect(button(page, 'Edit teams')).toBeFocused();
@@ -65,6 +75,20 @@ test('Toolbox runs a local series and keeps the capture window in sync', async (
   await click('Pause');
   await expect(record).toBeDisabled();
   await expect(board).toContainText('Intermission');
+  // Export while offline. Neither the next score draft nor private desk
+  // settings are allowed in the file. Score columns follow the swapped sides.
+  const tie = { map: 2, title: '', scores: [730999, 730999], winner: null };
+  await expect(output.getByRole('link', { name: 'Download results (JSON)' })).toHaveCount(0);
+  expect(await report()).toEqual({
+    bestOf: 3,
+    pointsToWin: 2,
+    teams: [
+      { name: 'Orbit', points: 0 },
+      { name: 'Northwind', points: 1 },
+    ],
+    winner: null,
+    results: [{ map: 1, title: '', scores: [0, 820000], winner: 'Northwind' }, tie],
+  });
   await page.getByLabel('Layout', { exact: true }).selectOption('Score strip');
   await expect(board).not.toContainText('730,999');
   await page.getByRole('button', { name: /Change theme/ }).click();
@@ -94,12 +118,27 @@ test('Toolbox runs a local series and keeps the capture window in sync', async (
   await dialog.getByLabel('Orbit total').fill('999999');
   await click('Save correction');
   await expect(board).toContainText('Orbit wins');
+  expect(await report()).toEqual({
+    bestOf: 3,
+    pointsToWin: 2,
+    teams: [
+      { name: 'Orbit', points: 2 },
+      { name: 'Northwind', points: 0 },
+    ],
+    winner: 'Orbit',
+    results: [
+      { map: 1, title: '', scores: [999999, 820000], winner: 'Orbit' },
+      tie,
+      { map: 2, title: '', scores: [800000, 600001], winner: 'Orbit' },
+    ],
+  });
   await click('New match');
   await page.keyboard.press('Escape');
   await expect(board).toContainText('Orbit wins');
   await click('New match');
   await click('Clear match');
   await expect(output.getByText('Waiting for a match')).toBeVisible();
+  await expect(download).toHaveCount(0);
   await expect(input(page, 'Left team')).toHaveValue('');
   await expect(input(page, 'Left team')).toBeFocused();
 });
@@ -118,6 +157,18 @@ test('Toolbox recovers unreadable storage and fits a narrow window', async ({ pa
   await input(page, 'O'.repeat(40) + ' total').fill('999');
   await button(page, 'Record result').click();
   await expect(page.getByRole('table')).toBeVisible();
+  const download = page.getByRole('link', { name: 'Download results (JSON)' });
+  await expect(download).toBeVisible();
+  await page.evaluate(() =>
+    window.dispatchEvent(
+      new StorageEvent('storage', {
+        key: 'osu-toolbox.tournament-client.v1',
+        newValue: null,
+      }),
+    ),
+  );
+  await expect(page.getByText('Results and downloads reflect this window only.')).toBeVisible();
+  await expect(download).toBeEnabled();
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
 });
 

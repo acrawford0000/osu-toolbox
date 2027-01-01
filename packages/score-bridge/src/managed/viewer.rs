@@ -44,6 +44,7 @@ struct Requests {
     search_generation: AtomicUsize,
     waveform: Mutex<()>,
     performance: Mutex<()>,
+    difficulty: Mutex<()>,
 }
 
 // Studio and Replay Viewer can both remain mounted in the Toolbox window.

@@ -103,7 +103,7 @@
       <Select label="Room command" options={actions} bind:value={action} />
       {#if action === 'timer' || action === 'start'}
         <Field
-          label={action === 'timer' ? 'Timer seconds' : 'Start delay in seconds'}
+          label={action === 'timer' ? 'Custom timer (seconds)' : 'Start delay in seconds'}
           bind:value={countdown[clock]}
           error={target && !command ? 'Use whole seconds from 1 to 3600.' : undefined}
         />

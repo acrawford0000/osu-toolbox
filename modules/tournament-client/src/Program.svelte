@@ -29,6 +29,7 @@
     layouts,
     formats,
     restore,
+    resultReport,
     series,
     snapshot,
     validNames,
@@ -132,6 +133,17 @@
   const layoutOptions = layouts.map((label) => ({ label, value: label }));
   let leftTeam = $state<HTMLInputElement | null>(null);
   let divergent = $state(false);
+  let reportUrl = $state('');
+  $effect(() => {
+    if (!visible || settings || damaged || !match.started || !match.rounds.length) {
+      reportUrl = '';
+      return;
+    }
+    const json = JSON.stringify(resultReport(match, result, order), null, 2);
+    const url = URL.createObjectURL(new Blob([json], { type: 'application/json' }));
+    reportUrl = url;
+    return () => URL.revokeObjectURL(url);
+  });
   let lastSaved: string | null = null;
   const initial = JSON.stringify(fresh());
   function load() {
@@ -641,30 +653,44 @@
           {/key}
           <Panel title="Results" compact>
             {#snippet action()}
-              {#if dirty && match.rounds.length}
-                <Dialog
-                  trigger="Undo last"
-                  disabled={match.paused}
-                  title="Replace this draft?"
-                  description="Return the last result to the score fields and discard the current draft."
-                  confirm="Undo result"
-                  onconfirm={undo}
-                />
-              {:else}<Button
-                  variant="secondary"
-                  disabled={!match.rounds.length || match.paused}
-                  onclick={undo}
-                >
-                  Undo last
-                </Button>{/if}
+              <Layout kind="row">
+                {#if reportUrl}
+                  <Button
+                    variant="outline"
+                    href={reportUrl}
+                    download="Match results.json"
+                    onclick={() => (notice = 'Results download requested.')}
+                  >
+                    <Icon name="Download" />Download results (JSON)
+                  </Button>
+                {/if}
+                {#if dirty && match.rounds.length}
+                  <Dialog
+                    trigger="Undo last"
+                    disabled={match.paused}
+                    title="Replace this draft?"
+                    description="Return the last result to the score fields and discard the current draft."
+                    confirm="Undo result"
+                    onconfirm={undo}
+                  />
+                {:else}<Button
+                    variant="secondary"
+                    disabled={!match.rounds.length || match.paused}
+                    onclick={undo}
+                  >
+                    Undo last
+                  </Button>{/if}
+              </Layout>
             {/snippet}
             <div>
               <Note live>
                 <LabelValue>
-                  {notice ||
-                    (match.rounds.length
-                      ? 'Saved results on this device.'
-                      : 'Record a map to see its result here.')}
+                  {divergent || unsaved
+                    ? 'Results and downloads reflect this window only.'
+                    : notice ||
+                      (match.rounds.length
+                        ? 'Saved results on this device.'
+                        : 'Record a map to see its result here.')}
                 </LabelValue>
               </Note>
             </div>

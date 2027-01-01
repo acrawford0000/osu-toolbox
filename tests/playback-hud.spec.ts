@@ -100,7 +100,19 @@ test('playback keeps simulated score, PP and rate-adjusted UR across completion 
         return labels.splice(0);
       }
       const intro = at(0);
+      const measure = ctx.measureText.bind(ctx);
+      let count = 0;
+      ctx.measureText = (text) => {
+        if (ctx.font.includes('Trebuchet')) count++;
+        return measure(text);
+      };
       const live = at(1250);
+      const cold = count;
+      const pixels = () => ctx.getImageData(0, 0, canvas.width, canvas.height).data;
+      const before = pixels();
+      at(1250);
+      const warm = count - cold;
+      const samePixels = pixels().every((value, index) => value === before[index]);
       view.replay.simulated = [300, 619];
       view.replay.estimates = [
         [985, 1.5],
@@ -117,12 +129,62 @@ test('playback keeps simulated score, PP and rate-adjusted UR across completion 
       const flashlight = ctx.getImageData(0, 0, 1, 1).data[3];
       paint(ctx, { ...flash, showFlashlight: false });
       const flashlightOff = ctx.getImageData(0, 0, 1, 1).data[3];
+      // The last-starting note is a short tap on a second lane. At 3s
+      // the earlier hold has 2s left even though the tap is over.
+      labels.length = 0;
+      const hold = { ...view.map.objects[0]!, x: 64, kind: 'hold' as const, end: 5000 };
+      const tap = { ...view.map.objects[1]!, x: 192 };
+      paint(ctx, {
+        ...view,
+        time: 3000,
+        map: { ...view.map, mode: 3, cs: 4, objects: [hold, tap] },
+        replay: {
+          ...view.replay,
+          mode: 3,
+          mods: 0,
+          rate: 1,
+          frames: [
+            [0, 0, 192, 0],
+            [1000, 1, 192, 0],
+            [1200, 3, 192, 0],
+            [1250, 1, 192, 0],
+            [5000, 0, 192, 0],
+          ],
+        },
+        skin: {
+          ...skin,
+          lazer: {
+            ...authored,
+            hud: [
+              [],
+              [],
+              [],
+              [
+                {
+                  name: 'ArgonSongProgress',
+                  anchor: [0, 0],
+                  origin: [0, 0],
+                  offset: [0, 0],
+                  rotation: 0,
+                  scale: [1, 1],
+                  settings: {},
+                  children: [],
+                },
+              ],
+            ],
+          },
+        },
+      });
       return {
         intro,
         live,
         final,
         seek,
         empty,
+        cold,
+        warm,
+        samePixels,
+        holdClock: labels,
         authoredHasHud: hasPlaybackHud(skin, 0),
         flashlight,
         flashlightOff,
@@ -150,6 +212,10 @@ test('playback keeps simulated score, PP and rate-adjusted UR across completion 
     '— UR',
   ]);
   expect(resultFrames.empty).toEqual([]);
+  expect(resultFrames.cold).toBeGreaterThan(0);
+  expect(resultFrames.warm).toBe(0);
+  expect(resultFrames.samePixels).toBe(true);
+  expect(resultFrames.holdClock).toContain('0:03 / 0:05');
   expect(resultFrames.authoredHasHud).toBe(true);
   expect(resultFrames.flashlight).toBe(255);
   expect(resultFrames.flashlightOff).toBe(0);

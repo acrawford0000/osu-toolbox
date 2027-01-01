@@ -60,6 +60,23 @@ export function series(m: Match) {
   });
   return { points, target, champion: champion as Side | null, map, rows };
 }
+// Export only confirmed results, in chronological order. Never serialize
+// the match itself: it contains the current private draft and UI settings.
+export function resultReport(m: Match, result: ReturnType<typeof series>, order: Pair<Side>) {
+  return {
+    bestOf: Number(m.best),
+    pointsToWin: result.target,
+    teams: order.map((id) => ({ name: m.names[id], points: result.points[id] })),
+    winner: result.champion === null ? null : m.names[result.champion],
+    results: result.rows.map(({ map, title, scores, side }) => ({
+      map,
+      title,
+      scores: order.map((id) => Number(scores[id])),
+      winner: side === null ? null : m.names[side],
+    })),
+  };
+}
+
 export function snapshot(m: Match) {
   if (!m.started) return null;
   const { points, target, champion, map, rows } = series(m);

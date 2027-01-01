@@ -55,6 +55,7 @@ async function open(
       let opened = 0,
         located = 0;
       const calls: string[] = [];
+      let fullscreen = false;
       const second = {
         ...replay,
         player: 'Kira',
@@ -80,6 +81,7 @@ async function open(
           async invoke(
             command: string,
             args: {
+              action?: string;
               art?: string;
               request?: { progress: { samples: { passed: number }[] } };
               input?: { events: unknown[] };
@@ -105,6 +107,10 @@ async function open(
           ) {
             calls.push(command + (args.kind ? '/' + args.kind : ''));
             switch (command) {
+              case 'window_fullscreen':
+                if (args.action === 'toggle') fullscreen = !fullscreen;
+                if (args.action === 'exit') fullscreen = false;
+                return fullscreen;
               case 'monitor_refresh':
                 return Number(localStorage.getItem('fixture-monitor')) || null;
               case 'viewer_player_flag': {

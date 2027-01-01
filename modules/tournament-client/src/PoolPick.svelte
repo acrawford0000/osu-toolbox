@@ -1,9 +1,24 @@
 <script lang="ts">
   import { Select, Note } from '@osu-toolbox/ui';
-  import type { MapCard } from './studio';
+  import { groups, type MapCard } from './studio';
   import { slots } from './pool';
   let { pool, onpick }: { pool: MapCard[]; onpick: (id: string, mode: string) => void } = $props();
   const available = $derived(slots(pool).filter((item) => item.card.beatmapId));
+  // Assign slots in pool order before grouping. Two entries can share an ID
+  // and still have different rulesets or draft states.
+  const choices = $derived(
+    groups
+      .map((label) => ({
+        label,
+        options: available
+          .filter(({ card }) => card.group === label)
+          .map(({ slot, card }) => ({
+            value: card.id,
+            label: slot + ' · ' + card.title + ' · ' + card.state,
+          })),
+      }))
+      .filter((group) => group.options.length),
+  );
   function pick(value: string) {
     const card = available.find((x) => x.card.id === value)?.card;
     if (card?.beatmapId)
@@ -14,12 +29,9 @@
 {#if available.length}
   <Select
     label="Choose from mappool"
-    options={[
-      { value: '', label: 'Fill from a slot…' },
-      ...available.map((p) => ({
-        value: p.card.id,
-        label: p.slot + ' · ' + p.card.title + ' · ' + p.card.state,
-      })),
+    groups={[
+      { label: 'Mappool', options: [{ value: '', label: 'Fill from a slot…' }] },
+      ...choices,
     ]}
     bind:value={() => '', pick}
   />

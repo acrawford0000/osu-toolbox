@@ -125,6 +125,29 @@ test('toolbox stable room safely separates past and current players', async ({ p
   await field(page, 'Referee username or #ID').fill('Aurora');
   await expect(page.getByText('!mp addref Aurora', { exact: true })).toBeVisible();
   await shot(page, 'stable-lobby');
+  await field(page, 'Room command').selectOption('timer');
+  await button(page, '90s').click();
+  const custom = field(page, 'Custom timer (seconds)');
+  await expect(custom).toHaveValue('90');
+  await custom.fill('3601');
+  await expect(button(page, 'Copy command')).toBeDisabled();
+  await custom.fill('47');
+  await field(page, 'Room command').selectOption('start');
+  await expect(field(page, 'Start delay in seconds')).toHaveValue('10');
+  await field(page, 'Room command').selectOption('timer');
+  await expect(page.getByText('!mp timer 47', { exact: true })).toBeVisible();
+  await page.evaluate(() => {
+    Object.defineProperty(navigator, 'clipboard', {
+      value: {
+        writeText: async () => {
+          throw Error('Denied by fixture');
+        },
+      },
+    });
+  });
+  await button(page, 'Copy command').click();
+  await expect(page.getByText('Copy manually · !mp timer 47')).toBeVisible();
+  expect((await calls(page)).filter((c) => c.command.startsWith('lazer_referee_'))).toHaveLength(0);
   await button(page, 'Look up match history').click();
   await expect(page.getByText(/Last completed game/)).toBeVisible();
   await field(page, 'osu!tourney team size').selectOption('2');
@@ -166,9 +189,48 @@ test('toolbox explicit lazer authorization, timer, roster and disconnect', async
   await expect(page.getByText(/North Star · red/)).toBeVisible();
   await expect(field(page, 'Lobby ID or URL')).toBeDisabled();
   await button(page, 'Join in lazer').click();
+  const custom = field(page, 'Custom timer (seconds)');
+  const delay = field(page, 'Start delay in seconds');
+  await custom.fill('0');
+  await expect(button(page, 'Start timer')).toBeDisabled();
+  await expect(button(page, 'Stop timer')).toBeEnabled();
+  await expect(button(page, 'Start game')).toBeEnabled();
+  await custom.fill('601');
+  await expect(button(page, 'Start timer')).toBeDisabled();
+  await custom.fill('47');
+  await delay.fill('invalid');
+  await expect(button(page, 'Start game')).toBeDisabled();
+  await button(page, 'Start timer').click();
+  await expect(page.getByText(/Timer set for 47 seconds/)).toBeVisible();
+  await delay.fill('10');
   await button(page, '60s timer').click();
-  await expect(page.getByText('Command accepted.')).toBeVisible();
+  await expect(page.getByText(/Timer set for 60 seconds/)).toBeVisible();
+  await expect(custom).toHaveValue('47');
+  await expect(delay).toHaveValue('10');
   await shot(page, 'lazer-referee');
+  await button(page, 'Start game').click();
+  await expect(page.getByRole('dialog')).toContainText('Start game in 10 seconds?');
+  await page.keyboard.press('Escape');
+  await expect(button(page, 'Start game')).toBeFocused();
+  const controls = async () =>
+    (await calls(page)).filter((c) => c.command === 'lazer_referee_control').map((c) => c.args);
+  await expect.poll(controls).toEqual(
+    [47, 60].map((seconds) => ({
+      roomId: 81421,
+      session: 3,
+      action: { type: 'timer', seconds },
+    })),
+  );
+  await delay.fill('0');
+  await button(page, 'Start game').click();
+  await expect(page.getByRole('dialog')).toContainText('Start game immediately?');
+  await button(page, 'Start immediately').click();
+  await expect.poll(controls).toHaveLength(3);
+  expect((await controls())[2]).toEqual({
+    roomId: 81421,
+    session: 3,
+    action: { type: 'start', seconds: 0 },
+  });
   await field(page, 'Referee controls').selectOption('users');
   await field(page, 'osu! user ID').fill('987');
   await button(page, 'Add referee').click();

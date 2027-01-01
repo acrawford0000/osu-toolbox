@@ -222,6 +222,9 @@ function replayBridge(studio: boolean): Viewer {
     rankedStatus: isTauri() ? (hash) => invoke('viewer_ranked_status', { hash }) : undefined,
     healthCurve: (input) => invoke('viewer_health_curve', { input }),
     scoreCurve: (input) => invoke('viewer_score_curve', { input }),
+    enterFullscreen: isTauri() && !studio ? enterReplayFullscreen : undefined,
+    difficulty:
+      isTauri() && !studio ? (request) => invoke('viewer_difficulty', { request }) : undefined,
     performance: (request) => invoke('viewer_performance', { request, studio }),
     beatmap: (hash) => invoke('viewer_beatmap', { studio, hash }),
     maps: ({ query, kind, mode, collection, offset, hash, mapset }) =>
@@ -276,7 +279,7 @@ export { replayManager, selectedRecording } from './recordings';
 export const viewer = replayBridge(false);
 export const studioViewer = replayBridge(true);
 
-import { nativeFullscreen } from './fullscreen';
+import { enterReplayFullscreen, nativeFullscreen } from './fullscreen';
 import type { StudioBridge } from '@osu-toolbox/module-skin-studio/desktop';
 export const studio: StudioBridge | undefined = isTauri()
   ? {
