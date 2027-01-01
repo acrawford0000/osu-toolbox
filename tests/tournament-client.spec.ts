@@ -142,6 +142,116 @@ test('Toolbox runs a local series and keeps the capture window in sync', async (
   await expect(input(page, 'Left team')).toHaveValue('');
   await expect(input(page, 'Left team')).toBeFocused();
 });
+test('Toolbox previews only confirmed post-game results and upgrades older scene books', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1600, height: 1020 });
+  await page.goto(url);
+  const click = (name: string) => button(page, name).click();
+  const control = (name: string) => page.getByLabel(name, { exact: true });
+  await input(page, 'Left team').fill('Northwind');
+  await input(page, 'Right team').fill('Orbit');
+  await control('Series').selectOption('1');
+  await click('Start match');
+  await click('Set up capture');
+  await click('Save layout');
+  await expect(page.getByText('Stream layout saved on this device.')).toBeVisible();
+  // Simulate a profile written before the result scene was built in.
+  await page.evaluate(
+    () =>
+      new Promise<void>((resolve, reject) => {
+        const request = indexedDB.open('toolbox-tournament-client', 1);
+        request.onerror = () => reject(request.error);
+        request.onsuccess = () => {
+          const db = request.result;
+          const tx = db.transaction('layouts', 'readwrite');
+          const store = tx.objectStore('layouts');
+          const get = store.get('stream');
+          get.onsuccess = () => {
+            const saved = get.result;
+            saved.book.screens = saved.book.screens.filter(
+              (s: { id: string }) => s.id !== 'Post-game',
+            );
+            for (const group of Object.keys(saved.library)) {
+              for (const count of Object.keys(saved.library[group]))
+                delete saved.library[group][count]['Post-game'];
+            }
+            store.put(saved, 'stream');
+          };
+          tx.oncomplete = () => {
+            db.close();
+            resolve();
+          };
+          tx.onabort = () => {
+            db.close();
+            reject(tx.error);
+          };
+        };
+      }),
+  );
+  await click('Load layout');
+  await expect(page.getByText('Stream layout loaded in preview.')).toBeVisible();
+  await control('Scene').selectOption('Post-game');
+  const canvas = control('Gameplay preview');
+  await canvas.evaluate((node) => {
+    const ctx = (node as HTMLCanvasElement).getContext('2d')!;
+    const draw = ctx.fillText.bind(ctx);
+    const reset = ctx.setTransform.bind(ctx);
+    const lines: string[] = [];
+    ctx.setTransform = new Proxy(reset, {
+      apply(target, self, args) {
+        lines.length = 0;
+        return Reflect.apply(target, self, args);
+      },
+    });
+    ctx.fillText = (...args) => {
+      lines.push(args[0]);
+      draw(...args);
+    };
+    Object.assign(node, { lines });
+  });
+  const frame = () =>
+    canvas.evaluate((node) => (node as HTMLCanvasElement & { lines: string[] }).lines);
+  const waiting = page.getByText('Record a map result to prepare the post-game scene.');
+  await expect(waiting).toBeVisible();
+  await expect.poll(frame).toContain('Waiting for a recorded result');
+  async function record(title: string, left: string, right: string) {
+    await input(page, 'Beatmap (optional)').fill(title);
+    await input(page, 'Northwind total').fill(left);
+    await input(page, 'Orbit total').fill(right);
+    await click('Record result');
+  }
+  await record('Opening map', '0', '0');
+  await input(page, 'Beatmap (optional)').fill('Private next pick');
+  await input(page, 'Northwind total').fill('765432');
+  await expect.poll(frame).toContain('Tie · replay this map');
+  expect(await frame()).toContain('Opening map');
+  expect((await frame()).join(' ')).not.toMatch(/Private next pick|765,432/);
+  await record('Second attempt', '999999999999', '650500');
+  await click('Swap sides');
+  await expect.poll(frame).toContain('Series   0  –  1     ·     Best of 1');
+  const lines = await frame();
+  expect(lines).toEqual(
+    expect.arrayContaining([
+      'Northwind won the map',
+      'Second attempt',
+      '999,999,999,999',
+      '650,500',
+    ]),
+  );
+  expect(lines.indexOf('650,500')).toBeLessThan(lines.indexOf('999,999,999,999'));
+  if (process.env.TOURNEY_SHOTS) {
+    await canvas.evaluate((node) => node.scrollIntoView({ block: 'center' }));
+    await page.screenshot({ path: process.env.TOURNEY_SHOTS + '/toolbox-postgame.png' });
+  }
+  await click('Undo last');
+  await expect.poll(frame).toContain('Tie · replay this map');
+  await click('Undo last');
+  await click('Undo result');
+  await expect(waiting).toBeVisible();
+  await expect.poll(frame).toContain('Waiting for a recorded result');
+});
+
 test('Toolbox recovers unreadable storage and fits a narrow window', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 780 });
   await page.goto(url);

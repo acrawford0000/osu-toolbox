@@ -88,6 +88,8 @@ export function asset(image?: ImageBitmap) {
 function copyLayouts(source: Layouts, legacy = false) {
   const layouts = makeLayouts();
   for (const scene of scenes) {
+    // Older layouts have no post-game layer. makeLayouts already supplied it.
+    if (scene === 'Post-game' && !Object.hasOwn(source, scene)) continue;
     if (legacy && scene === 'Teams' && !source.Teams) continue;
     if (!source[scene]) throw Error('Missing scene.');
   }
@@ -342,7 +344,13 @@ async function decodeBook(
   kind: Studio['scene'],
 ): Promise<Book> {
   if (!value) return makeBook(kind);
-  const { selected, screens } = value;
+  const { selected } = value;
+  const screens = [...value.screens];
+  const result = makeBook().screens.find((s) => s.kind === 'Post-game')!;
+  if (!screens.some((s) => s.id === result.id)) {
+    if (screens.some((s) => s.name === result.name)) result.name = 'Post-game results';
+    screens.push({ ...screenFields(result), branding: undefined });
+  }
   const ids = new Set(screens.map((s) => s.id));
   if (
     ids.size !== screens.length ||

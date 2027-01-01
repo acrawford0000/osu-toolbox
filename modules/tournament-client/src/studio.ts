@@ -1,7 +1,17 @@
-import type { Pair } from './match';
+import type { Board, Pair } from './match';
 import type { Telemetry } from './telemetry';
 
-export type SceneName = 'Gameplay' | 'Lobby' | 'Mappool' | 'Teams' | 'Title';
+export type SceneName = 'Gameplay' | 'Lobby' | 'Mappool' | 'Teams' | 'Title' | 'Post-game';
+
+export function canPresent(scene: SceneName, board: Board) {
+  if (scene === 'Post-game') return !!board.lastResult;
+  return scene === 'Title' || board.phase === 'Live';
+}
+
+export function allowsLayer(scene: SceneName, key: string) {
+  if (scene === 'Post-game') return key === 'header' || key === 'result';
+  return key !== 'result' && (key !== 'players' || scene === 'Gameplay' || scene === 'Lobby');
+}
 export type Box = {
   x: number;
   y: number;
@@ -89,6 +99,7 @@ export type Studio = Branding & {
 };
 export const names: Record<string, string> = {
   headline: 'Announcement',
+  result: 'Map result',
   rosters: 'Team lineups',
   header: 'Team banner',
   players: 'Player grid',
@@ -97,7 +108,7 @@ export const names: Record<string, string> = {
   chat: 'Lobby chat',
   pool: 'Mappool',
 };
-export const scenes: SceneName[] = ['Gameplay', 'Lobby', 'Teams', 'Mappool'];
+export const scenes: SceneName[] = ['Gameplay', 'Lobby', 'Teams', 'Mappool', 'Post-game'];
 export const motions = ['Still', 'Lines', 'Circles', 'Honeycomb'];
 export const groupNames = ['Classic', 'Velocity', 'Drift', 'Hive'];
 export type Library = Record<string, Record<string, ReturnType<typeof makeLayouts>>>;
@@ -107,6 +118,7 @@ export function defaults(scene: SceneName): Record<string, Box> {
   const box = (y: number, height: number, x = 0, width = 1) => ({ x, y, width, height });
   if (scene === 'Title') return { headline: box(0.22, 0.45, 0.1, 0.8) };
   const header = box(0, 0.1);
+  if (scene === 'Post-game') return { header, result: box(0.16, 0.77, 0.07, 0.86) };
   if (scene === 'Teams') return { header, rosters: box(0.1, 0.9) };
   if (scene === 'Mappool') return { header, pool: box(0.1, 0.9) };
   const players = box(0.1, 0.65);
@@ -143,6 +155,7 @@ export function makeLayouts(): Layouts {
     Lobby: defaults('Lobby'),
     Gameplay: defaults('Gameplay'),
     Mappool: defaults('Mappool'),
+    'Post-game': defaults('Post-game'),
   };
 }
 export function bounded(box: Box): Box {
@@ -175,6 +188,23 @@ export function readyStudio(
   showChat: boolean,
   autoSong: boolean,
 ): Studio {
+  if (source.scene === 'Post-game') {
+    // Results use the confirmed scoreboard only. Keep optional desk layers and
+    // any active or previously authorized telemetry out of the composition.
+    return {
+      ...source,
+      boxes: Object.fromEntries(
+        Object.entries(boxes).filter(([key]) => allowsLayer(source.scene, key)),
+      ),
+      totals: null,
+      data: undefined,
+      song: '',
+      stats: '',
+      cover: undefined,
+      pool: [],
+      chat: [],
+    };
+  }
   return {
     ...source,
     boxes,
@@ -301,6 +331,7 @@ export const extras: Record<string, Box> = {
   ...defaults('Mappool'),
   ...defaults('Gameplay'),
   ...defaults('Title'),
+  ...defaults('Post-game'),
   chat: { x: 0.05, y: 0.7, width: 0.45, height: 0.25 },
 };
 export function cloneBoxes(boxes: Record<string, Box>) {

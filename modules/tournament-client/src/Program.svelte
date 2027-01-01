@@ -447,7 +447,9 @@
           output applies preview edits. Hide chat now and On-air layers act immediately across
           scenes. Restore chat before allowing live messages again. Capture app audio in OBS once.
           Show scoreboard hides the video. Stop capture releases shared windows. Use Record result
-          only for a counted game. A tie replays the map.
+          only for a counted game. A tie replays the map. Choose Post-game to review the last
+          recorded scores and series points. Check them again after corrections before showing the
+          scene.
         </p>
       </Layout>
     </Modal>

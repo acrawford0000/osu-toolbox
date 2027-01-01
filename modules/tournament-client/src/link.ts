@@ -1,5 +1,5 @@
 import type { Board } from './match';
-import type { Box } from './studio';
+import type { Box, SceneName } from './studio';
 import type { Frame } from './output';
 
 export const sessionId = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
@@ -44,7 +44,7 @@ export function connect(status: (s: string) => void) {
     stopVideo();
     current?.failed();
   }
-  async function picture(canvas: HTMLCanvasElement, titleScreen = false, chat?: Box) {
+  async function picture(canvas: HTMLCanvasElement, scene: SceneName, chat?: Box) {
     const current = broadcast;
     if (!current || current.pending.size >= 2) return;
     const frameId = ++sequence;
@@ -62,7 +62,7 @@ export function connect(status: (s: string) => void) {
           image,
           sequence: frameId,
           phase,
-          titleScreen,
+          scene,
           chat:
             chat && !chat.hidden
               ? { x: chat.x, y: chat.y, width: chat.width, height: chat.height }
