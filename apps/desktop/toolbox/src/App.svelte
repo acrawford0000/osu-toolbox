@@ -203,6 +203,8 @@
         : null;
     (card ?? main)?.focus({ preventScroll: true });
     window.scrollTo(0, visit?.top ?? (nearby ? 0 : (positions[hash] ?? 0)));
+    // A number shortcut can launch a card above the saved scroll position.
+    card?.scrollIntoView({ block: 'nearest' });
   }
 </script>
 

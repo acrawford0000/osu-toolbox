@@ -442,6 +442,19 @@ test('Home · card search opens the first result and restores keyboard navigatio
   }
 });
 
+test('Home · a number shortcut returns to a visible link after scrolling', async ({ page }) => {
+  await page.goto(url);
+  await layout(page, 'shortcuts');
+  await page.setViewportSize({ width: 800, height: 500 });
+  const shortcut = link(page, 'Open Replay Viewer');
+  await page.locator('a[data-home-app]').last().focus();
+  await expect(shortcut).not.toBeInViewport();
+  await page.keyboard.press('2');
+  await link(page, 'Back to Toolbox').press('Enter');
+  await expect(shortcut).toBeFocused();
+  await expect(shortcut).toBeInViewport({ ratio: 1 });
+});
+
 test('Home · tasks match across layouts and survive a trip through an app', async ({ page }) => {
   await page.goto(url);
   const search = page.getByRole('searchbox', { name: 'Find an app or task' });
