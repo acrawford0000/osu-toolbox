@@ -67,10 +67,13 @@ export class GameplayTags {
     this.stopped = false;
     this.processed = this.total = 0;
     try {
-      const { items, gaps, ...report } = await this.desktop.patterns(analyze, (processed, total) => {
-        this.processed = processed;
-        this.total = total;
-      });
+      const { items, gaps, ...report } = await this.desktop.patterns(
+        analyze,
+        (processed, total) => {
+          this.processed = processed;
+          this.total = total;
+        },
+      );
       if (report.cancelled || this.disposed) {
         this.stopped = report.cancelled;
         return false;
