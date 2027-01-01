@@ -76,6 +76,8 @@ async function installBridge(context: BrowserContext) {
           if (command === 'default_username') return '';
           if (command === 'performance_preferences') return null;
           if (command === 'score_update') return null;
+          if (command === 'music_revision') return null;
+          if (command === 'counter_catalog') return { status: '', items: [] };
           if (command === 'score_storage') return { ready: false, choices: [] };
           if (command === 'score_sources') return [];
           if (command === 'score_progress') {

@@ -26,6 +26,7 @@
   let condensed = $derived(pages > 6);
   let start = $derived(condensed ? Math.max(1, Math.min(page - 1, pages - 5)) : 0);
   let numbers = $derived(Array.from({ length: condensed ? 4 : pages }, (_, i) => start + i));
+  let range = $derived(`${total ? page * size + 1 : 0}–${Math.min((page + 1) * size, total)}`);
   let summary = $derived('of ' + total.toLocaleString() + ' ' + noun);
   let next = $state<HTMLButtonElement | null>(null);
   let previous = $state<HTMLButtonElement | null>(null);
@@ -64,10 +65,7 @@
         {summary}
       </span>
     {/if}
-    <span aria-live="polite" class="col-start-1 row-start-1">
-      {total ? page * size + 1 : 0}–{Math.min((page + 1) * size, total)}
-      {summary}
-    </span>
+    <span aria-live="polite" class="col-start-1 row-start-1">{range} {summary}</span>
   </span>
   {#if pageSize}
     <Select
