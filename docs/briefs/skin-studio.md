@@ -2,9 +2,9 @@
 
 **Stage** Verification · **Owner** Main agent
 
-Keep edits in the existing working copy with save, undo and export. Preserve the current library and layout editor. The Folders tab navigates two skins independently. Skin 2 is a source and the active working copy is the destination. Confirm overwrites and show the destination. Empty folders are temporary until populated.
+Keep edits in the existing working copy with save, undo and export. Preserve the current library and layout editor. The Folders tab navigates two skins independently. Both Studio working copies can receive files. Installed originals, raw files and the same active ID cannot be right-side destinations. Confirm overwrites and show the destination. Empty folders are temporary until populated.
 
-**Toolbox folder handoff** The Studio session retains both paths, pages, temporary folders and thumbnail size for the active working copy. Selection and cancellation return to the originating Folders, Element library, Sounds or comparison view. The [browser fixtures](../../tests/skin-studio.spec.ts) cover folder collision handling, nested transfers, preview, confirmation, Undo, Home, cancellation and separate bulk donor searches. Only the left working skin receives files. External image opening and reverse copies remain open.
+**Toolbox folder handoff** The Studio session retains both paths, pages, temporary folders and thumbnail size for the active working copy. Selection and cancellation return to the originating Folders, Element library, Sounds or comparison view. The [browser fixtures](../../tests/skin-studio.spec.ts) cover folder collision handling, nested transfers, preview, confirmation, Undo, Home, cancellation and separate bulk donor searches. Only an explicitly loaded second Studio revision accepts **Copy right**. The indexed save checks its head and preserves the active Undo history and pinned edits. Browser fixtures also exercise installed identity collisions, concurrent changes, repeated copies and restoring Skin 2. External image opening still needs a bounded temporary file and cleanup lifecycle.
 
 Layer actions use the existing layout editor. Use Actions, right-click or Shift+F10 on a layer name or preview outline. Locks follow layer identities through edits and history within the current workspace, scene and mode. Verify both hosts with the layer commands fixture in tests/skin-studio.spec.ts. Preview options stay separate from Replay Viewer. Independent element and replacement page sizes, Help and fullscreen are included.
 
@@ -16,7 +16,7 @@ Keep the approved A editor. B playtest is the second choice for unobstructed vie
 
 Verify the transformed target and external fullscreen exit cases in `tests/skin-studio.spec.ts` in both hosts, plus `tests/studio-workspace-geometry.spec.ts` and `tests/fullscreen.spec.ts`. Test with synthetic art. The editor samples dynamic HUD widgets at most once per 100 ms of playback time and measures paused frames directly. Scratch reads are bounded to 64 widgets per pass. Missing paint and overflow use layout estimates. Recheck real native window restoration on release.
 
-Further checks cover external image opening, reverse copies, live detached editing, persistent empty folders and results-screen parity.
+Further checks cover external image opening, live detached editing, persistent empty folders and results-screen parity.
 
 **[Tauri search](../search.md)** Keep SkinSearch shared with Replay Viewer. Use ClientSelect for installed skin origins and retain the Studio favorite filter. A skin name is plain text even if it contains a score comparison.
 

@@ -145,7 +145,11 @@ Verify the OS picker, physical file drops, overwrite confirmation and actual gam
 
 Open **Folders** and navigate to the destination in your working copy on the left. **New folder** creates a temporary folder. You can rename or delete it, including its subfolders. Empty folders survive a visit to Home or the skin picker, but remain in memory only. Copy a file into a folder to keep it when you reopen the skin.
 
-Choose **Skin 2** to browse another skin on the right. Cancelling keeps both paths. Picking a new skin starts the right pane at its root. Choose **Copy left** on a file or folder and check the destination path and number of replacements. **Confirm overwrite** applies the transfer to the working copy. **Undo** restores the previous files. Renaming cannot merge two folders. Skin 2 and installed skins stay read-only.
+Choose **Skin 2** to browse another skin on the right. Cancelling keeps both paths. Picking a new skin starts the right pane at its root. Choose **Copy left** on a file or folder and check the destination path and number of replacements. **Confirm overwrite** applies the transfer to the working copy. **Undo** restores the previous files. Renaming cannot merge two folders.
+
+Choose a different skin under **Working copies** to enable **Copy right**. Review the second copy’s name, client, path and overwrite count. A successful transfer updates only that Studio copy. **Undo** still applies to the left skin. Use **Switch skin** → **Restore previous revision** on the right skin before its next edit to recover the prior files. Copying identical files keeps that recovery point. **Save edits** versions stay pinned. If another window changed the destination, select Skin 2 again and review the new copy.
+
+Installed originals, reopened archives and raw folders are read-only sources. This applies even when they match a saved working copy. Temporary empty folders stay on the left until populated.
 
 Choose small or large thumbnails, hover for the path, byte count and available image dimensions, or click an image to preview it in Studio.
 

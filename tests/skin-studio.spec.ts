@@ -1541,6 +1541,106 @@ test('folder picker keeps the destination and confirms overwrites on the working
   await expect(button(page, 'Rename Illustrations/')).toBeVisible();
 });
 
+test('Copy right updates only the chosen working copy, preserves Undo and restores overwritten files', async ({
+  page,
+}) => {
+  await setup(page);
+  await page.goto(studioUrl);
+  await create(page, 'lazer', 'Garden');
+  await button(page, 'Save edits').click();
+  await button(page, 'Save in Studio').click();
+  await button(page, 'Switch skin').click();
+  await create(page, 'lazer', 'Meadow');
+  await button(page, 'Folders').click();
+  await button(page, 'Rename skininfo.json').click();
+  await page.getByRole('dialog').getByLabel('Name', { exact: true }).fill('notes.json');
+  await button(page, 'Confirm').click();
+  await button(page, 'Choose Skin 2').click();
+  await page.getByRole('button', { name: /^Garden · Working copy/ }).click();
+  await button(page, 'Copy right · notes.json').click();
+  await button(page, 'Confirm').click();
+  await expect(button(page, 'Copy left · notes.json')).toBeVisible();
+  await capture(page, 'two-copies');
+  const copy = button(page, 'Copy right · skin.ini');
+  await copy.press('Enter');
+  const dialog = page.getByRole('dialog', { name: 'Copy right to Skin 2' });
+  await expect(dialog).toContainText('Garden / skin.ini · osu!lazer');
+  await expect(dialog).toContainText('1 will be overwritten');
+  await expect(dialog).toContainText('Restore previous revision');
+  await page.keyboard.press('Escape');
+  await expect(copy).toBeFocused();
+  await copy.click();
+  await button(page, 'Confirm overwrite').click();
+  await expect(dialog).toHaveCount(0);
+  await copy.click();
+  await button(page, 'Confirm overwrite').click();
+  await expect(page.getByText(/already identical/)).toBeVisible();
+  await button(page, 'Undo').click();
+  await expect(button(page, 'Rename skininfo.json')).toBeVisible();
+  await expect(button(page, 'Copy left · notes.json')).toBeVisible();
+  await page.reload();
+  await expect(page.getByRole('heading', { name: 'Meadow', exact: true })).toBeVisible();
+  await button(page, 'Switch skin').click();
+  const garden = page.getByRole('group', { name: /^Garden · Working copy/ });
+  await expect(garden.getByRole('button', { name: 'Restore saved edits' })).toBeVisible();
+  await page.getByRole('button', { name: /^Garden · Working copy/ }).click();
+  await button(page, 'skin.ini').click();
+  await expect(page.getByLabel('skin.ini source')).toHaveValue(/Name: Meadow/);
+  await button(page, 'Switch skin').click();
+  await garden.getByRole('button', { name: 'Restore previous revision' }).click();
+  await button(page, 'skin.ini').click();
+  await expect(page.getByLabel('skin.ini source')).toHaveValue(/Name: Garden/);
+  await button(page, 'Folders').click();
+  await expect(button(page, 'Rename notes.json')).toBeVisible();
+});
+
+test('Copy right rejects stale revisions, the active skin and an installed original with a saved ID', async ({
+  page,
+  context,
+}) => {
+  await setup(page);
+  await page.goto(studioUrl);
+  const original = page.getByRole('button', { name: /^Sky · Nori · osu!lazer/ });
+  const working = page.getByRole('button', { name: /^Sky · Working copy/ });
+  await original.click();
+  await button(page, 'Switch skin').click();
+  await create(page, 'lazer', 'River');
+  await button(page, 'Folders').click();
+  const choose = button(page, 'Choose Skin 2');
+  const copy = button(page, 'Copy right · skin.ini');
+  await choose.click();
+  await page.getByRole('button', { name: /^River · Working copy/ }).click();
+  await expect(choose).toBeVisible();
+  await expect(copy).toHaveCount(0);
+  await choose.click();
+  await working.click();
+  await expect(copy).toBeVisible();
+  await choose.click();
+  await original.click();
+  await expect(button(page, 'Copy left · cursor.png')).toBeVisible();
+  await expect(copy).toHaveCount(0);
+  await choose.click();
+  await working.click();
+  await copy.click();
+  const second = await context.newPage();
+  await setup(second);
+  await second.goto(studioUrl);
+  await button(second, 'Switch skin').click();
+  await second.getByRole('button', { name: /^Sky · Working copy/ }).click();
+  await button(second, 'skin.ini').click();
+  await second.getByLabel('skin.ini source').fill('[General]\nName: Sky\nAuthor: Competing edit');
+  await expect(second.getByText(/Working copy saved/)).toBeVisible();
+  await button(page, 'Confirm overwrite').click();
+  await expect(page.getByRole('dialog')).toContainText('changed in another window');
+  await page.keyboard.press('Escape');
+  await choose.click();
+  await working.click();
+  await expect(copy).toBeVisible();
+  await second.reload();
+  await button(second, 'skin.ini').click();
+  await expect(second.getByLabel('skin.ini source')).toHaveValue(/Competing edit/);
+});
+
 test('bulk donor selection returns to Sounds and keeps the two element searches separate', async ({
   page,
 }) => {
