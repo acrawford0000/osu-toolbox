@@ -38,6 +38,7 @@ mod player_flags;
 mod player_profiles;
 pub use player_flags::{FlagAction, FlagTarget, PlayerFlag, player_flag};
 mod players;
+mod readings;
 mod recovery;
 mod replay_actions;
 mod replays;

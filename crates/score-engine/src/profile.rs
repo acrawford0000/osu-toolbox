@@ -567,6 +567,41 @@ impl Profile {
                 "Some local data was unavailable. Check the configured folders and rescan.".into(),
             ];
         }
+        // One alias per distinct title, never one extra copy per attempt.
+        #[derive(Serialize)]
+        struct Display<'a> {
+            #[serde(flatten)]
+            history: &'a library::Library,
+            #[serde(rename = "titleReadings")]
+            readings: std::collections::BTreeMap<&'a str, String>,
+        }
+        let mut readings = std::collections::BTreeMap::new();
+        let mut budget = 4_usize << 20;
+        for score in &history.scores {
+            let title = score.title.as_str();
+            if !readings.contains_key(title)
+                && let Some(alias) = crate::readings::reading(title)
+            {
+                let size = title.len() + alias.len();
+                if size > budget || readings.len() >= 65_536 {
+                    break;
+                }
+                budget -= size;
+                readings.insert(title, alias);
+            }
+        }
+        if !readings.is_empty() {
+            match worker_json(
+                &Display {
+                    history: &history,
+                    readings,
+                },
+                MAX_WORKER_BYTES,
+            ) {
+                Err(Error::Storage(e)) if e.kind() == io::ErrorKind::FileTooLarge => {}
+                result => return result,
+            }
+        }
         worker_json(&history, MAX_WORKER_BYTES)
     }
 

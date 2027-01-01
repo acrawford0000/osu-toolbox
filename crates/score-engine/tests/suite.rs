@@ -29,6 +29,79 @@ fn seed(home: &Path, game: &Path, count: u32) -> Result<PathBuf, Box<dyn std::er
 }
 
 #[test]
+fn title_readings_expand_existing_indexes_without_changing_sources() -> Test {
+    use score_engine::{SongQuery, catalog::Query};
+    let tmp = tempdir()?;
+    let game = tmp.path().join("stable");
+    common::fixture(&game, 1)?;
+    let template = fs::read_to_string(game.join("Songs/Sample/synthetic.osu"))?;
+    for (index, supplied) in ["", "夜の歌", "Night song"].iter().enumerate() {
+        let dir = game.join("Songs").join(index.to_string());
+        fs::create_dir_all(&dir)?;
+        let map = template.replace(
+            "Title:Shared song",
+            &format!(
+                "Title:{supplied}\nTitleUnicode:夜の歌\nBeatmapID:{}",
+                index + 1
+            ),
+        );
+        fs::write(dir.join("map.osu"), map)?;
+        fs::write(dir.join("audio.mp3"), format!("ID3{index}"))?;
+    }
+    let p = Profile::open(&tmp.path().join("profile"))?;
+    p.add(Installation::Stable(&game, None))?;
+    p.scan(Scan::Incremental)?;
+    p.wait_for_calculator()?;
+    // Model a previously saved score with unchanged Latin metadata.
+    let db = rusqlite::Connection::open(p.database())?;
+    assert_eq!(
+        db.execute(
+            "UPDATE scores SET data=json_set(data,'$.title',?1,'$.titleRomanized',?1)",
+            ["夜の歌"]
+        )?,
+        1
+    );
+    let snapshot = history(&p)?;
+    assert_eq!(snapshot["titleReadings"]["夜の歌"], "yoru no uta");
+    assert_eq!(snapshot["scores"][0]["titleRomanized"], "夜の歌");
+    let query = |text: &str| {
+        p.songs(&SongQuery {
+            search: text.into(),
+            offset: 0,
+            limit: 1,
+            seed: 7,
+            ..Default::default()
+        })
+    };
+    let original = query("夜の歌")?;
+    assert_eq!(original.total, 3);
+    for text in ["yoru NO uta", "Yorunouta fixture", "夜 yoru"] {
+        let page = query(text)?;
+        assert_eq!(page.total, original.total);
+        assert_eq!(page.revision, original.revision);
+        assert_eq!(page.tracks[0].id, original.tracks[0].id);
+        assert_eq!(page.tracks[0].title, "夜の歌");
+        assert_eq!(page.tracks[0].title_reading.as_deref(), Some("yoru no uta"));
+        let maps = p.beatmaps(&Query {
+            search: text.into(),
+            offset: 2,
+            limit: 1,
+            ..Default::default()
+        })?;
+        assert_eq!(maps.total, 3);
+        assert_eq!(maps.items[0].title_reading.as_deref(), Some("yoru no uta"));
+    }
+    let supplied = query("Night yoru")?;
+    assert_eq!(supplied.total, 1);
+    assert_eq!(
+        supplied.tracks[0].title_romanized.as_deref(),
+        Some("Night song")
+    );
+    assert_eq!(query("yoru absent")?.total, 0);
+    Ok(())
+}
+
+#[test]
 fn preview_and_adopt_preserve_both_originals_and_live_wal() -> Test {
     let tmp = tempdir()?;
     let shared = tmp.path().join("suite");

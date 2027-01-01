@@ -5,7 +5,7 @@ use crate::{
     library, maps, replays, scan, sources,
 };
 use rayon::prelude::*;
-use rusqlite::{Connection, OpenFlags, params};
+use rusqlite::{Connection, OpenFlags, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use std::{collections::HashMap, path::Path};
 
@@ -16,6 +16,12 @@ pub struct Song {
     pub id: String,
     /// The map's preferred title.
     pub title: String,
+    /// Estimated romaji, separate from the original and supplied title.
+    #[serde(rename = "titleReading", skip_serializing_if = "Option::is_none")]
+    pub title_reading: Option<String>,
+    /// Mapper-provided title, when present on the indexed revision.
+    #[serde(rename = "titleRomanized", skip_serializing_if = "Option::is_none")]
+    pub title_romanized: Option<String>,
     /// Artist from the map.
     pub artist: String,
 }
@@ -304,12 +310,17 @@ impl Profile {
                 JOIN music_maps m ON m.hash=lower(hex(e.hash)) WHERE e.list=? GROUP BY m.asset) selected ON selected.asset=s.asset ");
         }
         for (i, term) in q.search.split_whitespace().enumerate() {
+            if i == 0 {
+                crate::readings::register(&tx)?;
+            }
             if i >= 32 {
                 return Err("Too many search terms".to_string().into());
             }
             from.push_str(if i == 0 { " WHERE " } else { " AND " });
-            from.push_str("instr(s.terms,?)>0");
-            args.push(term.to_lowercase().into());
+            from.push_str("(instr(s.terms,?)>0 OR (length(s.title)<length(CAST(s.title AS BLOB)) AND instr(title_alias(s.title),?)>0))");
+            let word = term.to_lowercase();
+            args.push(word.clone().into());
+            args.push(word.into());
         }
         let total: u32 = tx
             .query_row(
@@ -347,9 +358,26 @@ impl Profile {
             .prepare(&query)
             .map_err(sql)?
             .query_map(rusqlite::params_from_iter(args), |r| {
+                let id: String = r.get(0)?;
+                let title: String = r.get(1)?;
+                let title_reading = crate::readings::reading(&title);
+                let title_romanized = if !title.is_ascii() {
+                    tx.prepare_cached(
+                        "SELECT json_extract(data,'$.title_romanized') FROM beatmap_files
+                         WHERE hash=?1 AND present=1 ORDER BY path LIMIT 1",
+                    )?
+                    .query_row([&id], |row| row.get::<_, Option<String>>(0))
+                    .optional()?
+                    .flatten()
+                    .filter(|name| name.len() <= 512 && name != &title)
+                } else {
+                    None
+                };
                 Ok(Song {
-                    id: r.get(0)?,
-                    title: r.get(1)?,
+                    id,
+                    title,
+                    title_reading,
+                    title_romanized,
                     artist: r.get(2)?,
                 })
             })

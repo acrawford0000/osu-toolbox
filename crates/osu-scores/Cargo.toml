@@ -9,15 +9,17 @@ publish.workspace = true
 
 [package.metadata.toolbox]
 layer = "portable"
-capabilities = { calculator-key = "osu_scores::CalculationInput::key", score-record = "osu_scores::Score", stable-accuracy = "osu_scores::Hits::stable_accuracy", native-difficulty = "osu_scores::native::Chart::decode" }
-keywords = ["scores", "hits", "accuracy", "judgements", "taiko", "catch", "mania", "stable", "lazer"]
+capabilities = { calculator-key = "osu_scores::CalculationInput::key", score-record = "osu_scores::Score", stable-accuracy = "osu_scores::Hits::stable_accuracy", native-difficulty = "osu_scores::native::Chart::decode", title-reading = "osu_scores::title_reading" }
+keywords = ["scores", "hits", "accuracy", "judgements", "taiko", "catch", "mania", "stable", "lazer", "Japanese", "romaji", "kana", "kanji", "romanization"]
 
 [features]
+readings = ["dep:kakasi"]
 native = ["dep:parsecore", "dep:lazer-pp", "dep:rosu-mods"]
 serde = ["dep:serde"]
 calculator = ["serde", "dep:serde_json", "dep:md5"]
 
 [dependencies]
+kakasi = { version = "=0.1.0", optional = true }
 parsecore = { workspace = true, optional = true }
 rosu-mods = { version = "=0.4.1", optional = true }
 lazer-pp = { workspace = true, optional = true }
