@@ -2139,6 +2139,44 @@ test('linked skins search names, authors and clients without committing until se
   await expect(target).toContainText('Cloud · osu!stable');
 });
 
+test('replacing the primary replay clears only the main skin search', async ({ page }) => {
+  await open(page, false, false, false, 1);
+  const linked = button(page, 'Linked windows (1)');
+  await button(page, 'Linked windows (0)').click();
+  const popup = page.waitForEvent('popup');
+  await button(page, 'Pop out replay').click();
+  const child = await popup;
+  const picker = (win: Page) => ({
+    toggle: button(win, win === page ? 'New window skin' : 'Window skin'),
+    search: win.getByRole('searchbox', { name: 'Search skins' }),
+    client: win.getByLabel('Game client', { exact: true }),
+  });
+  const main = picker(page);
+  const detached = picker(child);
+  async function filter(target: ReturnType<typeof picker>, query: string, client: string) {
+    await target.toggle.click();
+    await expect(target.search).toBeFocused();
+    await target.search.fill(query);
+    await target.client.selectOption(client);
+    await target.search.press('Escape');
+    await expect(target.toggle).toBeFocused();
+  }
+  await filter(detached, 'editor', 'lazer');
+  await filter(main, 'artist', 'stable');
+  await drop(page, 4);
+  await button(page, 'Load replay').click();
+  await expect(page.getByText(/Played by Kira/)).toBeVisible();
+  if ((await linked.getAttribute('aria-expanded')) === 'false') await linked.click();
+  await main.toggle.click();
+  await expect(main.search).toHaveValue('');
+  await expect(main.client).toHaveValue('');
+  await detached.toggle.click();
+  await expect(detached.search).toHaveValue('editor');
+  await expect(detached.client).toHaveValue('lazer');
+  await expect(child.getByRole('button', { name: /Cloud · osu!lazer/ })).toBeVisible();
+  await child.close();
+});
+
 test('a popout recovers a lost opening message without repeatedly loading the map', async ({
   page,
 }) => {
