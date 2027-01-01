@@ -3,6 +3,7 @@
     AssetTile,
     Layout,
     Button,
+    FileButton,
     Select,
     Checkbox,
     Icon,
@@ -13,6 +14,7 @@
   import type { Studio } from './studio.svelte';
   import type { Files } from './desktop';
   import { display, keyOf, slot, groupSlots, replacement } from './mixer';
+  import { convertVector } from './vector';
   import { uploaded } from './storage';
   import { isSound } from './draft';
   import { onMount } from 'svelte';
@@ -123,9 +125,38 @@
   let active = $derived(items.find((o) => key(o) === selected) ?? items[0]);
   let loaded = $state.raw<Record<string, Files>>({});
   let error = $state('');
+  let mounted = false;
   onMount(() => {
+    mounted = true;
     void s.indexSources().catch(() => (s.problem = 'Cannot read source index.'));
+    return () => {
+      mounted = false;
+    };
   });
+  function convert(file: File) {
+    const draft = s.draft;
+    void s.run(async () => {
+      const { name, width, height, png } = await convertVector(file);
+      if (!mounted || s.draft !== draft) return;
+      const id = await s.keep({ [name]: png });
+      if (!mounted || s.draft !== draft) return;
+      preferences.filter = 'upload';
+      preferences.term = '';
+      const match = options.findIndex((o) => o.id === id && o.names.includes(name));
+      if (match < 0) throw Error('The PNG was saved. Reopen Toolbox uploads to preview it.');
+      page = Math.floor(match / size);
+      selected = key(options[match]!);
+      proposed = undefined;
+      s.notice =
+        'Saved ' +
+        name +
+        ' · ' +
+        width +
+        ' × ' +
+        height +
+        ' px to Toolbox uploads. Apply replacement replaces all frames and densities in this slot.';
+    });
+  }
   async function get(o: Option, cancelled: () => boolean) {
     if (o.kind === 'upload') return uploaded(o.id, o.names);
     if (o.kind === 'donor')
@@ -248,6 +279,9 @@
 
 <Layout kind="between">
   <strong>Alternatives</strong>
+  {#if !sound}
+    <FileButton label="Convert SVG to PNG" accept=".svg" disabled={s.busy} select={convert} />
+  {/if}
   <Button
     size="sm"
     variant="outline"

@@ -12,6 +12,8 @@ The approved workspace now adds Player Info and Current Map Info from the lazer 
 
 **Results** The existing scene supports the global Argon and Legacy layouts. Browser fixtures cover catalog insertion, focus, editing, grade changes, Undo, reload and geometry for the 15 results entries. [Support and evidence](../skin-studio.md#lazer-results) track the upstream target and remaining fidelity checks.
 
+**Vector artwork** A bounded static SVG subset uses the [existing replacement workflow](../skin-studio.md#convert-svg-artwork). Only generated PNG data enters Toolbox uploads. Browser checks cover unsupported inputs, pixel bounds, empty artwork, two uploads with the same name, persistence and complete slot Undo. Platform file pickers and broader SVG features remain unverified. Reusable themes need a separate design and storage review.
+
 ### Editor precision
 
 Keep the approved A editor. B playtest is the second choice for unobstructed viewing. C remains the separate comparison workflow. This fixes the existing controls and geometry within those views. Window shortcuts and the Workspace button share confirmed host state. Keep the exit action in its own sticky row after both host reviews found that a floating exit obscured Properties. Entering fullscreen keeps the editor mounted.

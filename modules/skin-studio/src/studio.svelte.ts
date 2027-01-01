@@ -209,9 +209,10 @@ export class Studio {
     if (!files) return;
     const picked = Object.fromEntries(media(files).map((k) => [k, files[k]!]));
     if (!Object.keys(picked).length) throw Error('Choose images or sounds.');
-    await upload(picked);
+    const id = await upload(picked);
     this.shelf = await uploads();
     this.notice = 'Saved to Toolbox uploads. Select a slot and apply a replacement to use it.';
+    return id;
   }
   async starInstalled(skin: InstalledSkin, asset: string) {
     const current = this.favorites.find((f) => f.installed?.id === skin.id && f.asset === asset);

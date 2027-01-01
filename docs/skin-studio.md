@@ -141,6 +141,12 @@ Run `pnpm verify` for integration. The [host workflow tests](../tests/skin-studi
 
 Verify the OS picker, physical file drops, overwrite confirmation and actual game import on each platform before a release. Some native controls remain reference-only, with inherited geometry approximated by Replay Viewer. Live multiplayer data, account avatars, exact native procedural art and full in-game menu behavior are outside the preview. Studio keeps layer identities in the draft manifest across reorder, duplicate, delete and undo. External edits have no equivalent identity data. Check favorites again after modifying a source in-game. Unsupported recordings may lack simulated health. A successful preflight cannot guarantee a pixel-identical client render.
 
+## Convert SVG artwork
+
+Choose an image slot in **Element library**, then **Alternatives → Convert SVG to PNG**. Select a UTF-8 SVG up to 128 KiB. Use a static drawing with the SVG namespace, solid fills or strokes, simple shapes, paths and groups. Use pixel dimensions or supply a viewBox. The output fits within 4,096 pixels per side and 8 megapixels. The converter rejects embedded media, links, scripts, XML declarations beyond a simple version header, comments, CSS, gradients, filters and transforms. Flatten complex artwork first.
+
+The PNG goes to **Toolbox uploads**. Studio selects that exact upload and shows its size. Inspect the proposed replacement before choosing **Apply replacement**. This replaces the entire slot, including all animation frames and density variants. **Undo** restores the previous slot. The source SVG remains on disk and is never bundled into the skin.
+
 ## Lazer results
 
 The [December 2026 release](https://osu.ppy.sh/home/changelog/lazer/2026.1223.1) introduced an optional results screen. Lazer registers [one Results target](https://github.com/ppy/osu/blob/fbbb469a0f91864804a1bd2b1f39a03b020a8add/osu.Game/Skinning/GlobalSkinnableContainers.cs#L23-L24) and [reads a JSON file for each target](https://github.com/ppy/osu/blob/fbbb469a0f91864804a1bd2b1f39a03b020a8add/osu.Game/Skinning/Skin.cs#L137-L152). [Argon](https://github.com/ppy/osu/blob/fbbb469a0f91864804a1bd2b1f39a03b020a8add/osu.Game/Skinning/TrianglesSkin.cs#L201-L232) and [Legacy](https://github.com/ppy/osu/blob/fbbb469a0f91864804a1bd2b1f39a03b020a8add/osu.Game/Skinning/LegacySkin.cs#L478-L492) components share the global layout in `Results.json`.

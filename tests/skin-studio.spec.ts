@@ -864,6 +864,61 @@ test('favorite follows the original widget, including after moving a duplicate a
   await expect(x).toHaveValue('-123');
 });
 
+test('static SVG imports select the exact PNG and preserve the complete slot until Apply', async ({
+  page,
+}) => {
+  await setup(page);
+  await page.goto(studioUrl);
+  await create(page, 'stable', 'Garden');
+  await button(page, 'Element library').click();
+  await page.getByRole('searchbox', { name: 'Search elements' }).fill('menu-back');
+  await button(page, 'Apply replacement').click();
+  await expect(page.getByText(/Replace 4 files in menu-back with 4/)).toBeVisible();
+  const filter = page.getByRole('searchbox', { name: 'Search sources' });
+  await filter.fill('different');
+  const select = (content: string) =>
+    page
+      .locator('input[accept=".svg"]')
+      .setInputFiles({ name: 'ring.svg', mimeType: 'image/svg+xml', buffer: Buffer.from(content) });
+  const root = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">';
+  await select(root + '<image href="https://invalid.example/no"/><script/></svg>');
+  await expect(page.getByText(/Use a static SVG/)).toBeVisible();
+  await expect(filter).toHaveValue('different');
+  await select(root.replace('24 24', '9000 9000') + '<circle r="1"/></svg>');
+  await expect(page.getByText(/4096 pixels/)).toBeVisible();
+  await select(root + '<rect/></svg>');
+  await expect(page.getByText(/rendered no visible pixels/)).toBeVisible();
+  const layer = (fill: string) =>
+    root + '<g fill="' + fill + '"><circle cx="12" cy="12" r="8"/></g></svg>';
+  await select(layer('#ff0000'));
+  await expect(page.getByText(/Saved ring.png · 24 × 24/)).toBeVisible();
+  await expect(filter).toHaveValue('');
+  await expect(page.getByText(/Replace 4 files in menu-back with 1 · ring/)).toBeVisible();
+  const active = page
+    .getByRole('button', { name: /^ring Toolbox upload/, pressed: true })
+    .locator('img');
+  const center = () =>
+    active.evaluate(async (img: HTMLImageElement) => {
+      await img.decode();
+      const canvas = document.createElement('canvas');
+      const ctx = canvas.getContext('2d')!;
+      ctx.drawImage(img, 0, 0);
+      return [...ctx.getImageData(12, 12, 1, 1).data];
+    });
+  await expect.poll(center).toEqual([255, 0, 0, 255]);
+  await select(layer('#0000ff'));
+  await expect.poll(center).toEqual([0, 0, 255, 255]);
+  await button(page, 'Apply replacement').click();
+  await expect(page.getByText(/Replace 1 files in menu-back with 1/)).toBeVisible();
+  await button(page, 'Undo').click();
+  await expect(page.getByText(/Replace 4 files in menu-back with 1/)).toBeVisible();
+  await page.reload();
+  await button(page, 'Element library').click();
+  await page.getByRole('searchbox', { name: 'Search elements' }).fill('menu-back');
+  await picker(page, 'Sources').selectOption('upload');
+  await expect(page.getByRole('button', { name: /^ring Toolbox upload/ })).toHaveCount(2);
+});
+
 test('toolbox mixer groups variants, restores disabled originals and honors undo', async ({
   page,
 }) => {
