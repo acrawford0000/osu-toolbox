@@ -2,10 +2,11 @@
 //! (Naxess and contributors, GPL-3.0, see docs/mapset-verifier.md).
 //! Every lookup uses the provided manifest. Never resolve a map path on the host.
 
-use crate::{Asset, Level, Map, Output};
+use crate::{Asset, Level, Map, Output, References};
 use std::collections::{BTreeMap, BTreeSet};
 
 mod audio;
+pub(crate) use audio::Spectrum;
 pub use audio::{skin_sound_wave, valid_skin_sample, waveform, waveform_peaks};
 mod metadata;
 mod resources;
@@ -26,6 +27,7 @@ pub(crate) fn run(maps: &[Map], files: &[Asset], out: &mut Output, cancelled: &d
         let key = path_key(&file.name);
         if assets.by_name.insert(key.clone(), file).is_some() || !safe(&key) {
             assets.complete = false;
+            assets.ambiguous.insert(key.clone());
         }
         let (stem, ext) = split_extension(&key);
         // An empty .osu has no references. An unreadable or partially loaded
@@ -66,6 +68,8 @@ pub(crate) fn run(maps: &[Map], files: &[Asset], out: &mut Output, cancelled: &d
         return;
     }
     check_unused(maps, &assets, out);
+    out.references_complete = assets.complete && !assets.capped;
+    out.references = assets.links;
 }
 
 #[derive(Default)]
@@ -73,14 +77,49 @@ struct Assets<'a> {
     by_name: BTreeMap<String, &'a Asset>,
     samples: BTreeMap<String, String>,
     used: BTreeSet<String>,
+    ambiguous: BTreeSet<String>,
+    links: BTreeMap<String, References>,
+    count: usize,
+    capped: bool,
     complete: bool,
 }
 
+#[derive(Clone, Copy, Default)]
+enum Origin {
+    Difficulty(usize),
+    Shared,
+    #[default]
+    Unknown,
+}
+
 impl<'a> Assets<'a> {
-    fn mark(&mut self, key: &str) -> Option<&'a Asset> {
-        let file = self.by_name.get(key)?;
-        self.used.insert(key.to_owned());
-        Some(file)
+    // Keep the inspection budget independent of unused-file and media checks.
+    fn mark(&mut self, key: &str, source: Origin) -> bool {
+        let Some(file) = self.by_name.get(key) else {
+            return false;
+        };
+        if !self.used.contains(key) {
+            self.used.insert(key.to_owned());
+        }
+        if matches!(source, Origin::Unknown) || self.ambiguous.contains(key) {
+            return true;
+        }
+        if self.count >= 16_384 {
+            self.capped = true;
+            return true;
+        }
+        let links = if let Some(existing) = self.links.get_mut(&file.name) {
+            existing
+        } else {
+            self.links.entry(file.name.clone()).or_default()
+        };
+        let added = match source {
+            Origin::Difficulty(index) => links.maps.insert(index),
+            Origin::Shared => !std::mem::replace(&mut links.shared, true),
+            Origin::Unknown => false,
+        };
+        self.count += usize::from(added);
+        true
     }
 }
 

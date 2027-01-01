@@ -55,11 +55,29 @@ export type Difficulty = {
   revision: string;
   incomplete: boolean;
 };
+export type Spectrum =
+  | { status: 'limited' | 'unavailable' | 'tooShort' }
+  | {
+      status: 'measured';
+      rate: number;
+      frames: number;
+      window: number;
+      peak: number | null;
+      bands: [low: number, high: number, percent: number][];
+    };
 export type Report = {
   artist: string;
   title: string;
   maps: Difficulty[];
-  files: { name: string; size: number; available: boolean; detail?: string | null }[];
+  references_complete?: boolean;
+  files: {
+    name: string;
+    size: number;
+    available: boolean;
+    detail?: string | null;
+    references?: { maps: number[]; shared: boolean };
+    spectrum?: Spectrum;
+  }[];
   issues: Issue[];
   states: [string, number | null, string | null][];
   warnings: string[];

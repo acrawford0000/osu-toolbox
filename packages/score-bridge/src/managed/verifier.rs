@@ -289,6 +289,11 @@ pub async fn verifier_run(
         let mut json = encode(&report)?;
         if json.len() > 16 * 1024 * 1024 {
             drop(json);
+            report.omit_inspection();
+            json = encode(&report)?;
+        }
+        if json.len() > 16 * 1024 * 1024 {
+            drop(json);
             report.omit_records();
             json = encode(&report)?;
         }

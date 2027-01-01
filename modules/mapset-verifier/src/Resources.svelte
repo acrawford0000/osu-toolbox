@@ -2,7 +2,14 @@
   import { Button, Field, Layout, LabelValue, Note, Panel, Pager, Select } from '@osu-toolbox/ui';
   import type { Report } from './desktop';
   import { label, levelLabel } from './report';
-  import { inventory, matchFiles, mediaFacts, pageSize, resourceFilters } from './resources';
+  import {
+    inventory,
+    matchFiles,
+    mediaFacts,
+    pageSize,
+    resourceFilters,
+    spectrumFacts,
+  } from './resources';
   let {
     report,
     filters = $bindable(),
@@ -19,7 +26,7 @@
     Math.min(filters.page, Math.max(0, Math.ceil(matches.length / pageSize) - 1)),
   );
   const bytes = $derived(matches.reduce((sum, row) => sum + row.file.size, 0));
-  function set(key: 'query' | 'kind' | 'status', value: string) {
+  function set(key: 'query' | 'kind' | 'status' | 'source', value: string) {
     filters[key] = value;
     filters.page = 0;
     filters.selected = -1;
@@ -59,11 +66,30 @@
         ]}
         bind:value={() => filters.status, (value) => set('status', value)}
       />
+      {#if report.references_complete !== undefined}
+        <Select
+          label="Referenced by"
+          options={[
+            { label: 'All files', value: '' },
+            { label: 'Shared storyboard', value: 'shared' },
+            ...report.maps.map((map, index) => ({
+              label: map.name + ' · ' + map.file,
+              value: String(index),
+            })),
+          ]}
+          bind:value={() => filters.source, (value) => set('source', value)}
+        />
+      {/if}
       <Button size="sm" variant="outline" onclick={clear}>Clear file filters</Button>
     </Layout>
     <Note live>
       {matches.length} of {files.length} files · {bytes.toLocaleString()} bytes. Types use detected media
       or the filename extension.
+      {#if report.references_complete === false}
+        Some references could not be resolved. Only confirmed references are shown.
+      {:else if report.references_complete === undefined}
+        References are unavailable for this report.
+      {/if}
     </Note>
     {#each matches.slice(current * pageSize, (current + 1) * pageSize) as row (row.index)}
       {@const file = row.file}
@@ -104,6 +130,29 @@
                 : 'Metadata only. The report has no file contents to inspect.'}
             </Note>
           {/each}
+          {#if file.spectrum}
+            {#each spectrumFacts(file.spectrum) as [key, value] (key)}
+              <Layout kind="between"><Note>{key}</Note><LabelValue>{value}</LabelValue></Layout>
+            {/each}
+            {#if file.spectrum.status === 'measured'}
+              <Note>Band shares use non-DC power in the opening excerpt only.</Note>
+            {/if}
+          {/if}
+          {#if report.references_complete !== undefined}
+            {#if file.references?.shared}
+              <Note>Referenced by the shared storyboard.</Note>
+            {/if}
+            {#each file.references?.maps ?? [] as index (index)}
+              {@const map = report.maps[index]}
+              {#if map}<LabelValue>Referenced by {map.name} · {map.file}</LabelValue>{/if}
+            {:else}
+              <Note>
+                {report.references_complete
+                  ? 'No direct difficulty references reported.'
+                  : 'No confirmed difficulty references.'}
+              </Note>
+            {/each}
+          {/if}
           {#each row.issues.slice(page * 10, page * 10 + 10) as id (id)}
             {@const issue = report.issues[id]!}
             <Button variant="row" size="auto" onclick={() => open(id)}>

@@ -3,7 +3,7 @@ import type { Report } from './desktop';
 type FileInfo = Report['files'][number];
 export const pageSize = 25;
 export function resourceFilters() {
-  return { query: '', kind: '', status: '', page: 0, selected: -1, issuePage: 0 };
+  return { query: '', kind: '', status: '', source: '', page: 0, selected: -1, issuePage: 0 };
 }
 
 function category(file: FileInfo) {
@@ -39,11 +39,15 @@ export function matchFiles(
   rows: ReturnType<typeof inventory>,
   filters: ReturnType<typeof resourceFilters>,
 ) {
-  const { query, kind, status } = filters;
+  const { query, kind, status, source } = filters;
   const term = query.trim().toLowerCase();
   return rows.filter(
     (row) =>
       (!kind || row.kind === kind) &&
+      (!source ||
+        (source === 'shared'
+          ? row.file.references?.shared
+          : row.file.references?.maps.includes(Number(source)))) &&
       (!status ||
         (status === 'findings'
           ? row.issues.length > 0
@@ -88,4 +92,28 @@ export function mediaFacts(file: FileInfo) {
     ];
   }
   return [['Inspection', file.detail]];
+}
+
+export function spectrumFacts(spectrum: NonNullable<FileInfo['spectrum']>): [string, string][] {
+  if (spectrum.status !== 'measured') {
+    const reason = {
+      limited: 'Analysis limit reached',
+      tooShort: 'Too few frames for one window',
+      unavailable: 'Could not measure this excerpt',
+    };
+    return [['Opening spectrum', reason[spectrum.status]]];
+  }
+  const { frames, rate, window, peak, bands } = spectrum;
+  return [
+    [
+      'Opening spectrum',
+      ((1000 * frames) / rate).toFixed(1) + ' ms · ' + frames / window + ' × ' + window + ' frames',
+    ],
+    ['FFT bin spacing', (rate / window).toFixed(2) + ' Hz'],
+    ['Strongest frequency bin', peak === null ? 'No non-DC power' : peak.toFixed(1) + ' Hz'],
+    ...bands.map(([low, high, percent]): [string, string] => [
+      low + '–' + high + ' Hz',
+      percent > 0 && percent < 0.1 ? '<0.1%' : percent.toFixed(1) + '%',
+    ]),
+  ];
 }

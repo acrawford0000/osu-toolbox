@@ -53,6 +53,9 @@ struct Issue {
 #[derive(Debug, Default)]
 struct Output {
     media: BTreeMap<String, String>,
+    references: BTreeMap<String, References>,
+    references_complete: bool,
+    spectra: BTreeMap<String, general::Spectrum>,
     stars: BTreeMap<usize, f64>,
     issues: Vec<Issue>,
     states: BTreeMap<(&'static str, Option<usize>), Option<String>>,
@@ -253,12 +256,22 @@ struct Difficulty {
     revision: String,
     incomplete: bool,
 }
+#[derive(Debug, Default, Serialize)]
+struct References {
+    maps: BTreeSet<usize>,
+    shared: bool,
+}
+
 #[derive(Serialize)]
 struct Resource {
     name: String,
     size: u64,
     available: bool,
     detail: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    references: Option<References>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    spectrum: Option<general::Spectrum>,
 }
 /// One immutable result for all three views. Each status belongs to one check and scope.
 #[derive(Serialize)]
@@ -267,11 +280,22 @@ pub struct Report {
     title: String,
     maps: Vec<Difficulty>,
     files: Vec<Resource>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    references_complete: Option<bool>,
     issues: Vec<Issue>,
     states: Vec<(&'static str, Option<usize>, Option<String>)>,
     warnings: Vec<String>,
 }
 impl Report {
+    /// Omit optional inspector evidence on hosts without an inspector or with a full reply.
+    pub fn omit_inspection(&mut self) {
+        self.references_complete = None;
+        for file in &mut self.files {
+            file.references = None;
+            file.spectrum = None;
+        }
+    }
+
     /// Drop optional comparison data when the host cannot fit it in the reply.
     pub fn omit_records(&mut self) {
         for map in &mut self.maps {
@@ -518,12 +542,15 @@ pub fn verify_with_ratings(
             .into_iter()
             .map(|((check, map), reason)| (check, map, reason))
             .collect(),
+        references_complete: Some(out.references_complete),
         files: files
             .iter()
             .map(|a| Resource {
                 name: a.name.clone(),
                 size: a.size,
                 detail: out.media.remove(&a.name),
+                references: out.references.remove(&a.name),
+                spectrum: out.spectra.remove(&a.name),
                 available: a.bytes.is_some(),
             })
             .collect(),

@@ -155,6 +155,11 @@ fn shared_storyboard_animation_and_per_map_images_are_resolved_once() {
     assert_eq!(issues(&out, "CheckBgResolution").len(), 1);
     assert!(issues(&out, "CheckBgPresence").is_empty());
     assert_eq!(issues(&out, "CheckSpriteResolution").len(), 1);
+    assert!(out.references_complete);
+    assert_eq!(out.references["big.jpg"].maps, BTreeSet::from([0, 1]));
+    assert!(out.references["fx/a,b0.png"].shared);
+    assert!(out.references["fx/a,b1.png"].maps.is_empty());
+    assert!(!out.references.contains_key("other.png"));
     assert_eq!(out.media["big.jpg"], "Background · 2561 × 1440");
     assert_eq!(issues(&out, "CheckImageFileFormat").len(), 1);
     assert_eq!(issues(&out, "CheckOverlayLayer").len(), 1);
@@ -524,5 +529,94 @@ fn mp3_packets_validate_codec_and_variable_bitrate_without_decoding_full_song() 
         assert!(out.states[&("CheckAudioFormat", None)].is_none());
         assert!(issues(&out, "CheckAudioUsage").is_empty());
         assert_eq!(issues(&out, "CheckBitrate").len(), usize::from(invalid));
+    }
+}
+
+#[test]
+fn inspection_uses_logical_paths_and_reports_partial_evidence_for_collisions() {
+    let first = difficulty(
+        0,
+        "Same",
+        "0,0,\"art/bg.png\",0,0\nSample,0,0,\"voice.wav\",100",
+        "256,192,0,1,0,0:0:0:0:click.wav",
+    );
+    let other = difficulty(1, "Same", "Video,0,\"scene.mp4\"\n0,0,\"bg.png\",0,0", "");
+    let files = [
+        asset("song.mp3", b""),
+        asset("art/bg.png", b""),
+        asset("bg.png", b""),
+        asset("BG.PNG", b""),
+        asset("click.ogg", b""),
+        asset("voice.wav", b""),
+        asset("scene.mp4", b""),
+    ];
+    let out = inspect(&[first, other], &files);
+    assert!(!out.references_complete);
+    assert_eq!(out.references["song.mp3"].maps, BTreeSet::from([0, 1]));
+    assert_eq!(out.references["scene.mp4"].maps, BTreeSet::from([1]));
+    for name in ["art/bg.png", "click.ogg", "voice.wav"] {
+        assert_eq!(out.references[name].maps, BTreeSet::from([0]));
+    }
+    assert!(!out.references.contains_key("bg.png"));
+    assert!(!out.references.contains_key("BG.PNG"));
+}
+
+#[test]
+fn inspection_bounds_anti_phase_spectrum_and_can_be_omitted_without_losing_records() {
+    let samples: Vec<_> = (0..70_000)
+        .map(|n| {
+            let v = (12000. * (f64::from(n) * std::f64::consts::TAU / 8.).sin()) as i16;
+            [v, -v]
+        })
+        .collect();
+    let files = [
+        asset("map.osu", b"osu file format v14\n[General]\nAudioFilename: Song.wav\n[Metadata]\nTitle:Test\nArtist:Test\nCreator:Test\nVersion:Test\n[TimingPoints]\n0,500,4,1,1,100,1,0\n[HitObjects]\n256,192,500,1,0,0:0:0:0:\n"),
+        asset("song.wav", &wav(&samples, true)),
+    ];
+    let mut report = crate::verify(&files, vec![], &BTreeMap::new(), || false).unwrap();
+    let file = &report.files[1];
+    let Some(Spectrum::Measured {
+        rate,
+        frames,
+        window,
+        peak: Some(peak),
+        bands,
+    }) = &file.spectrum
+    else {
+        panic!("missing spectrum: {:?}", file.spectrum);
+    };
+    assert_eq!((*rate, *frames, *window), (8000, 65_536, 2048));
+    assert!((*peak - 1000.).abs() < 0.1);
+    assert!(bands[2][2] > 99.9);
+    assert_eq!(bands.len(), 4);
+    assert!((bands[3][1] - 4000.).abs() < 0.01);
+    let full = serde_json::to_value(&report).unwrap();
+    assert_eq!(full["files"][1]["references"]["maps"][0], 0);
+    assert_eq!(full["files"][1]["spectrum"]["status"], "measured");
+    report.omit_inspection();
+    let small = serde_json::to_value(&report).unwrap();
+    assert!(small.get("references_complete").is_none());
+    assert!(small["files"][1].get("spectrum").is_none());
+    assert!(small["files"][1].get("references").is_none());
+    assert_eq!(small["maps"], full["maps"]);
+    assert_eq!(small["issues"], full["issues"]);
+    assert_eq!(small["states"], full["states"]);
+}
+
+#[test]
+fn inspection_distinguishes_a_silent_window_from_too_little_audio() {
+    for frames in [1024, 2048] {
+        let song = asset("song.mp3", &wav(&vec![[0; 2]; frames], false));
+        let out = inspect(&[difficulty(0, "Hard", "", "")], &[song]);
+        let spectrum = &out.spectra["song.mp3"];
+        match spectrum {
+            Spectrum::TooShort => assert_eq!(frames, 1024),
+            Spectrum::Measured { peak, bands, .. } => {
+                assert_eq!(frames, 2048);
+                assert!(peak.is_none());
+                assert!(bands.iter().all(|band| band[2].abs() < f64::EPSILON));
+            }
+            _ => panic!("unexpected spectrum {spectrum:?}"),
+        }
     }
 }

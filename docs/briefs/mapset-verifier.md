@@ -2,7 +2,7 @@
 
 ## Toolbox resources
 
-The existing Overview reads media summaries from the immutable report. Search and filters now precede pagination. The saved-set fixture in [the route spec](../../tests/mapset-verifier.spec.ts) covers 205 files, matching basenames, metadata only, dimensions, audio tracks, codec fields, Home, hidden findings and jumps without rechecking. Spectrum analysis, broader native fixtures and cold and warm measurements remain open.
+The existing Overview reads media summaries from the immutable report. Search and filters now precede pagination. The saved-set fixture in [the route spec](../../tests/mapset-verifier.spec.ts) covers 205 files, matching basenames, metadata only, dimensions, audio tracks, codec fields, Home, hidden findings and jumps without rechecking. The same fixture passed with the [reference filter and opening spectrum](../mapset-verifier.md#file-references-and-spectrum). Verifier-core's general tests passed on synthetic shared storyboard, animation, sample, duplicate-name, opposite-phase stereo, silence, frame limit and omission cases. The Slint host omits optional inspection fields. Desktop WebView checks, richer video evidence and cold and warm measurements remain open.
 
 ## Slint migration
 
