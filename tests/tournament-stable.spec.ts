@@ -16,6 +16,7 @@ test('stable commands are single, explicit Bancho chat lines', () => {
   expect(roomCommand('move', '#123', '16')).toBe('!mp move #123 16');
   expect(roomCommand('team', '[Guest] Bear', 'blue')).toBe('!mp team [Guest]_Bear blue');
   expect(roomCommand('invite', 'Mock_User')).toBe('!mp invite Mock_User');
+  expect(roomCommand('ready', '')).toBe('!mp settings');
   expect(roomCommand('timer', '90')).toBe('!mp timer 90');
   expect(roomCommand('start', '10')).toBe('!mp start 10');
   for (const action of actions)
@@ -64,6 +65,12 @@ test('settings preview preserves holes and slot order, discarding room and chat 
       ['North Star', '', '[Fox]'],
       ['', '', 'Pine'],
     ],
+    players: [
+      { slot: 1, name: 'North Star', status: 'ready' },
+      { slot: 3, name: '[Fox]', status: 'not ready' },
+      { slot: 6, name: 'Pine', status: 'no map' },
+    ],
+    verified: true,
     warning: '',
   });
   const mapLine = 'BanchoBot: Beatmap: https://osu.ppy.sh/b/341 Synthetic [Hard]';

@@ -38,6 +38,9 @@
   let user = $state('');
   let command = $state('timer');
   const roster = $derived(room && lineup(room, names));
+  const playing = $derived(
+    room?.players.filter((p) => p.status.toLowerCase() !== 'spectating') ?? [],
+  );
   const id = $derived(numericId(user.trim()));
   const seconds = $derived(numericId(duration));
   const validTimer = $derived(seconds > 0 && seconds <= 600);
@@ -217,6 +220,14 @@
     <Layout kind="duo">
       <Layout kind="compact">
         <LabelValue>Room participants</LabelValue>
+        <Note live>
+          {playing.length
+            ? playing.filter((p) => p.status.toLowerCase() === 'ready').length +
+              ' of ' +
+              playing.length +
+              ' players ready'
+            : 'No playing participants'} · Spectators excluded
+        </Note>
         {#each room.players as p (p.userId)}
           <Layout kind="between">
             <LabelValue>

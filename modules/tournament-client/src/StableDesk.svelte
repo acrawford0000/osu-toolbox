@@ -38,6 +38,12 @@
   const clock = $derived(action === 'timer' ? 'timer' : 'start');
   let countdown = $state({ timer: '60', start: '10' });
   let player = $state('');
+  let commandField = $state<HTMLSelectElement | null>(null);
+  let review = $state<ReturnType<typeof parseSettings>>();
+  const players = $derived(review && 'roster' in review && review.verified ? review.players : []);
+  let picked = $state('');
+  const assigning = $derived(action === 'move' || action === 'team');
+  const selected = $derived(assigning ? players.find((p) => String(p.slot) === picked) : undefined);
   let slot = $state('1');
   let colour = $state('blue');
   let beatmap = $state('');
@@ -47,7 +53,9 @@
       ? beatmap
       : action === 'timer' || action === 'start'
         ? countdown[clock]
-        : player,
+        : assigning || action === 'invite' || action === 'addref'
+          ? (selected?.name ?? player)
+          : '',
   );
   const option = $derived(action === 'map' ? mode : action === 'move' ? slot : colour);
   const command = $derived(roomCommand(action, target, option));
@@ -68,12 +76,25 @@
 
   let capacity = $state('');
   const size = $derived(capacity || (/^[1-8]$/.test(initialSize) ? initialSize : '1'));
-  let review = $state<ReturnType<typeof parseSettings>>();
   let status = $state('');
+
+  function resetReview() {
+    if (review && 'roster' in review && review.beatmapId) onmap();
+    review = undefined;
+    picked = '';
+    status = '';
+    feedback = undefined;
+    request++;
+  }
+  function prepare(next: string) {
+    action = next;
+    feedback = undefined;
+    request++;
+  }
 
   function paste(event: ClipboardEvent) {
     event.preventDefault();
-    status = '';
+    resetReview();
     review = parseSettings(event.clipboardData?.getData('text/plain') ?? '', room, Number(size));
     onmap('roster' in review ? review.beatmapId : undefined);
   }
@@ -82,6 +103,7 @@
     if (!review || 'error' in review) return;
     if (!(await onroster(review.roster))) return;
     review = undefined;
+    picked = '';
     status = 'Roster submitted. Check both sides in Teams.';
   }
 </script>
@@ -103,7 +125,18 @@
 
   <Layout kind="duo">
     <Layout kind="compact">
-      <Select label="Room command" options={actions} bind:value={action} />
+      <Select
+        label="Room command"
+        options={actions}
+        bind:ref={commandField}
+        bind:value={() => action, prepare}
+      />
+      {#if action === 'ready'}
+        <Note>
+          Send this settings request in #mp_{room}, then paste the full reply to check readiness
+          without replacing the roster.
+        </Note>
+      {/if}
       {#if action === 'timer' || action === 'start'}
         <Field
           label={action === 'timer' ? 'Custom timer (seconds)' : 'Start delay in seconds'}
@@ -137,11 +170,32 @@
         />
         <Select label="Game mode" options={modes} bind:value={mode} />
       {:else if ['move', 'team', 'addref', 'invite'].includes(action)}
-        <Field
-          label={action === 'addref' ? 'Referee username or #ID' : 'Player username or #ID'}
-          bind:value={player}
-          error={player && !command ? 'Enter one osu! username or #ID.' : undefined}
-        />
+        {#if assigning && players.length}
+          <Select
+            label="Player from reply"
+            options={[
+              { value: '', label: 'Enter a player manually' },
+              ...players.map((p) => ({
+                value: String(p.slot),
+                label: p.slot + ' · ' + p.name + ' · ' + p.status,
+              })),
+            ]}
+            bind:value={
+              () => picked,
+              (v) => {
+                picked = v;
+                if (v) player = '';
+              }
+            }
+          />
+        {/if}
+        {#if !selected}
+          <Field
+            label={action === 'addref' ? 'Referee username or #ID' : 'Player username or #ID'}
+            bind:value={player}
+            error={player && !command ? 'Enter one osu! username or #ID.' : undefined}
+          />
+        {/if}
         {#if action === 'move'}
           <Select label="Destination slot" options={slots} bind:value={slot} />
         {:else if action === 'team'}
@@ -169,8 +223,7 @@
           () => size,
           (v) => {
             capacity = v;
-            review = undefined;
-            status = '';
+            resetReview();
           }
         }
       />
@@ -183,17 +236,39 @@
       </div>
       {#if review && 'roster' in review}
         {#if review.warning}<Note>{review.warning}</Note>{/if}
+        {#if review.verified}
+          <Note live>
+            Last reply · {players.filter((p) => p.status === 'ready').length} of {players.length} players
+            ready · {2 * Number(size) - players.length} empty slots
+          </Note>
+        {/if}
         {#each review.roster as side, team (team)}
           <LabelValue size="small">
             {team ? 'Right' : 'Left'} · {side
-              .map((name, i) => team * side.length + i + 1 + ' ' + (name || 'Empty'))
+              .map((name, i) => {
+                const n = team * side.length + i + 1;
+                const state = players.find((p) => p.slot === n)?.status;
+                return n + ' ' + (name || 'Empty') + (state ? ' (' + state + ')' : '');
+              })
               .join(' · ')}
           </LabelValue>
         {/each}
         <Note>Replace names in slot order. Empty slots clear old names.</Note>
         <Layout kind="row">
           <Button size="sm" onclick={replace}>Replace roster</Button>
-          <Button size="sm" variant="outline" onclick={() => (review = undefined)}>Discard</Button>
+          {#if review.verified}
+            <Button
+              size="sm"
+              variant="outline"
+              onclick={() => {
+                prepare('start');
+                commandField?.focus();
+              }}
+            >
+              Prepare start
+            </Button>
+          {/if}
+          <Button size="sm" variant="outline" onclick={resetReview}>Discard</Button>
         </Layout>
       {:else if review}
         <Note live>{review.error}</Note>
