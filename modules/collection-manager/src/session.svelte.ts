@@ -2,7 +2,19 @@ import { tick } from 'svelte';
 import { playback, type CollectionInfo } from '@osu-toolbox/ui';
 import type { Copy, Manager, Version, Difficulty, Source, SourcePage } from './desktop';
 import { Draft, EntryList, type Row } from './draft.svelte';
-import type { ImportList } from './ids';
+import type { Checked } from './ids';
+
+export class ImportList {
+  source = $state('');
+  text = $state('');
+  name = $state('Imported difficulties');
+  page = $state(0);
+  preview = $state.raw<Checked[]>();
+  constructor(source: string) {
+    this.source = source;
+  }
+}
+
 type Screen = 'editor' | 'browse' | 'history' | 'sources' | 'settings';
 export class Session {
   constructor(

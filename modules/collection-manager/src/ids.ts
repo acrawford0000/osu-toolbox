@@ -4,14 +4,6 @@ export const limit = 64 * 1024;
 type Entry = { line: number; id: number; pin?: string };
 export type Checked = Entry & { hash: string; matched: boolean; detail: string };
 
-export type ImportList = {
-  source: string;
-  text: string;
-  name: string;
-  preview?: Checked[];
-  page: number;
-};
-
 function parse(text: string): Entry[] {
   if (text.length > limit || new TextEncoder().encode(text).length > limit)
     throw Error('Choose a list up to 64 KiB.');

@@ -2,7 +2,7 @@
   import { tick } from 'svelte';
   import { Button, Field, Layout, Note, Pager, Panel, SearchPicker } from '@osu-toolbox/ui';
   import { Draft } from './draft.svelte';
-  import type { Session } from './session.svelte';
+  import { ImportList, type Session } from './session.svelte';
   import IdImport from './IdImport.svelte';
   import Track from './Track.svelte';
 
@@ -169,12 +169,7 @@
       disabled={!!s.busy}
       onclick={() => {
         s.error = '';
-        s.ids = {
-          text: '',
-          source: s.sources.find((item) => item.available)?.id ?? '',
-          name: 'Imported difficulties',
-          page: 0,
-        };
+        s.ids = new ImportList(s.sources.find((item) => item.available)?.id ?? '');
       }}
     >
       Import ID list

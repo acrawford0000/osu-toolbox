@@ -13,8 +13,8 @@
     TextEditor,
   } from '@osu-toolbox/ui';
   import { Draft } from './draft.svelte';
-  import { checkList, limit, type ImportList } from './ids';
-  import type { Session } from './session.svelte';
+  import { checkList, limit } from './ids';
+  import type { Session, ImportList } from './session.svelte';
 
   let { s, list, cancel }: { s: Session; list: ImportList; cancel: () => void } = $props();
   let editor = $state<HTMLTextAreaElement>();
