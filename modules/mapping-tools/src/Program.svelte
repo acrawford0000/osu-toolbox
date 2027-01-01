@@ -52,6 +52,21 @@
   const start = $derived(Math.floor(selected / pageSize) * pageSize);
   const total = $derived(snapshot?.times.length ?? 0);
   const inspecting = $derived(!!inspection && view === 'history');
+  const versionChanges = $derived.by(() => {
+    if (!snapshot || !inspection || !inspecting) return;
+    let starts = 0,
+      ends = 0,
+      objects = 0;
+    for (let i = 0; i < inspection.times.length; i++) {
+      const startChanged = inspection.times[i] !== snapshot.times[i];
+      const endChanged =
+        inspection.kinds[i] !== 'circle' && inspection.ends[i] !== snapshot.ends[i];
+      if (startChanged) starts++;
+      if (endChanged) ends++;
+      if (startChanged || endChanged) objects++;
+    }
+    return { starts, ends, objects };
+  });
   const rows = $derived(
     (inspecting ? inspection : snapshot)?.times.slice(start, start + pageSize) ?? [],
   );
@@ -141,7 +156,7 @@
         ) {
           if (view === 'transform') field?.focus();
           else if (view === 'history')
-            document.querySelector<HTMLElement>('[data-hit-object]')?.focus();
+            document.querySelector<HTMLElement>(`[data-hit-object="${selected + 1}"]`)?.focus();
           else document.getElementById('main')?.focus();
         }
       }
@@ -226,8 +241,23 @@
       inspection = undefined;
       try {
         const next = await api.read(id, version);
-        if (next.copy.version !== snapshot?.copy.version)
+        const current = snapshot;
+        if (
+          !current ||
+          next.copy.id !== current.copy.id ||
+          next.copy.version !== current.copy.version ||
+          next.shown !== version
+        )
           throw new Error('The copy changed. Reload it before restoring.');
+        if (
+          next.times.length !== current.times.length ||
+          next.ends.length !== current.ends.length ||
+          next.kinds.length !== current.kinds.length ||
+          next.kinds.some((kind, i) => kind !== current.kinds[i])
+        )
+          throw new Error(
+            'The object lists no longer match. Reload the copy before comparing versions.',
+          );
         inspection = next;
       } catch (error) {
         retryVersion = version;
@@ -379,7 +409,13 @@
     </Panel>
     <Panel title={'Inspecting v' + source.shown} icon="Eye" compact>
       {#if inspecting}
-        <Note>Read-only backup · {source.times.length} hit objects</Note>
+        {#if versionChanges}
+          <Note live>
+            {versionChanges.objects} of {source.times.length} objects differ · {versionChanges.starts}
+            start times · {versionChanges.ends} end times
+          </Note>
+          <Note>Compare saved timings in file order. Restore applies the entire backup.</Note>
+        {/if}
         {@render objects(source)}
         {@render restoreButton(source, source.shown)}
       {:else}
@@ -394,6 +430,7 @@
     <Table.Header>
       <Table.Row>
         <Table.Head>Object</Table.Head>
+        {#if inspecting && snapshot}<Table.Head>Current (v{snapshot.shown})</Table.Head>{/if}
         <Table.Head>{inspecting ? 'Backup' : 'Current'} (v{source.shown})</Table.Head>
         {#if preview && !inspecting}<Table.Head>Preview</Table.Head>{/if}
       </Table.Row>
@@ -414,8 +451,16 @@
               <Icon name={active ? 'CircleDot' : 'CircleDashed'} />{objectName(source, id)}
             </Button>
           </Table.Cell>
+          {#if inspecting && snapshot}
+            <Table.Cell numeric>
+              {stamp(snapshot.times[id])}
+              {#if snapshot.kinds[id] !== 'circle'}<Note>End {stamp(snapshot.ends[id])}</Note>{/if}
+            </Table.Cell>
+          {/if}
           <Table.Cell numeric>
-            {stamp(time)}
+            {#if inspecting && time !== snapshot?.times[id]}
+              <LabelValue tone="accent">{stamp(time)}</LabelValue>
+            {:else}{stamp(time)}{/if}
             {#if inspecting && source.kinds[id] !== 'circle'}
               <Note>End {stamp(source.ends[id])}</Note>
             {/if}

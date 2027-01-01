@@ -7,7 +7,7 @@ Open **Mapping tools** from Create in the Tauri Toolbox (`#mapping-tools`). **Tr
 1. Enter a signed whole number of milliseconds. Positive values move circles later. Negative values move them earlier. Choose **Preview changes**.
 2. Compare the two timing lanes. Select a marker, use the keyboard-accessible hit object list or step through the inspector. The plot and list show up to six objects at a time, in original file order. The shift applies to **all** hit objects. The inspector shows start and end times for sliders, spinners and holds. Fractional v128 times keep their original decimal digits in the file. The clock displays up to six fractional millisecond digits. Timing points, bookmarks, events and sample fields stay unchanged.
 3. **Apply all … to copy** creates a new version. The previous version stays available. **Discard preview** makes no change. Preview again after changing the offset.
-4. **Undo last shift** recovers the version before the last applied shift. To revisit a different result, open **Backups & restore**, inspect a version and confirm Restore. Restoring creates a new version and keeps the pre-restore copy.
+4. **Undo last shift** recovers the version before the last applied shift. To revisit a different result, open **Backups & restore** and inspect a version. Compare **Current** with **Backup** in source order before confirming Restore. The totals count changed objects, changed starts and changed ends. A circle has only a start. The comparison uses saved timings even when there is a pending preview. Discard that preview before restoring. Restoring creates a new version and keeps the pre-restore copy.
 
 ## Search and navigation
 

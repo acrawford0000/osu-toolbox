@@ -171,7 +171,20 @@ test('Mapping tools · preview, Home round trip, apply, undo, restart and restor
   await button(page, 'Open copy 1 of Glass Harbor [Hard]').click();
   await button(page, 'Backups & restore').click();
   await button(page, 'Inspect v3').click();
-  await expect(page.getByRole('table').getByText('00:42:512')).toBeVisible();
+  const table = page.getByRole('table', { name: 'Hit objects' });
+  await expect(table.getByRole('columnheader')).toHaveText([
+    'Object',
+    'Current (v4)',
+    'Backup (v3)',
+  ]);
+  await expect(
+    table
+      .getByRole('row')
+      .filter({ has: button(page, 'Circle 3') })
+      .getByRole('cell'),
+  ).toHaveText(['Circle 3', '00:42:500', '00:42:512']);
+  await expect(page.getByText(/6 of 6 objects differ/)).toBeVisible();
+  await expect(button(page, 'Circle 3')).toBeFocused();
   await page.evaluate(() => (sessionStorage.damaged = 'yes'));
   await button(page, 'Inspect v2').click();
   await expect(page.getByText(/Could not inspect v2/)).toBeFocused();
@@ -179,6 +192,7 @@ test('Mapping tools · preview, Home round trip, apply, undo, restart and restor
   await page.evaluate(() => delete sessionStorage.damaged);
   await button(page, 'Retry v2').click();
   await expect(button(page, 'Restore v2')).toBeVisible();
+  await expect(page.getByText(/0 of 6 objects differ/)).toBeVisible();
   await button(page, 'Inspect v3').click();
   await button(page, 'Restore v3').click();
   await button(page, 'Restore copy').click();
@@ -248,6 +262,9 @@ test('Mapping tools · mixed v128 objects retain fractional starts and ends', as
   await button(page, 'Backups & restore').click();
   await button(page, 'Inspect v2').click();
   await expect(table.getByText('End 00:05:900.25')).toBeVisible();
+  await expect(table.getByText('End 00:05:912.25')).toBeVisible();
+  await expect(button(page, 'Hold 4')).toBeFocused();
+  await expect(page.getByText('4 start times · 3 end times')).toBeVisible();
 });
 
 test('Mapping tools · zoomed keyboard review and named palette', async ({ page }) => {
