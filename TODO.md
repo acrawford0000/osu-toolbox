@@ -64,7 +64,7 @@ See the [search behavior plan](docs/search.md) for supported scopes, owners and 
 ### [Mapset Verifier](docs/mapset-verifier.md)
 
 - [ ] Before declaring parity, test editor seeking and client selection on supported systems, compare object selectors, secondary timestamps, criteria, thresholds and evidence on broader maps, and verify Vorbis and video fixtures. Review every exception and eligibility difference.
-- [ ] Add detailed media inspection. Measure cold and warm rechecks on large sets before adding incremental caches.
+- [ ] Extend the file inspector with per-difficulty media references, audio spectrum and frequency analysis, and richer video evidence. Measure cold and warm rechecks on large sets before adding incremental caches.
 - [ ] Evaluate the 45 additional beta checks and later ranking criteria separately.
 
 ### [Player Progress](docs/osu-chart.md)

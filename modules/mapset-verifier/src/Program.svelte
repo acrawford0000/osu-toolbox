@@ -29,6 +29,8 @@
   import Picker from './Picker.svelte';
   import { createPickerState } from './picker-state.svelte';
   import Review from './Review.svelte';
+  import Resources from './Resources.svelte';
+  import { resourceFilters } from './resources';
   import {
     loadVisibility,
     minorCounts,
@@ -70,8 +72,8 @@
   let busy = $state(false);
   let error = $state(''),
     notice = $state(''),
-    find = $state(''),
-    resourceFilter = $state('');
+    find = $state('');
+  let resources = $state(resourceFilters());
   let onlySkipped = $state(false);
   let onlyMinor = $state(false);
   let focus = $state<ReviewState>({
@@ -274,6 +276,7 @@
     };
     history =
       same && next.run && saved ? [{ ...saved, artwork: null }, ...history].slice(0, 5) : [];
+    resources = same ? { ...resources, selected: -1, issuePage: 0 } : resourceFilters();
     if (!same) {
       pinned = null;
       baseline = '';
@@ -392,8 +395,7 @@
     e.preventDefault();
     recheck();
   }
-  function viewScope(index: number) {
-    const i = r?.issues.findIndex((x) => (x.map ?? -1) === index) ?? -1;
+  function viewScope(index: number, i = r?.issues.findIndex((x) => (x.map ?? -1) === index) ?? -1) {
     focus = {
       view: 'Findings',
       scope: index,
@@ -784,21 +786,11 @@
             </Table.Body>
           </Table.Root>
         </Panel>
-        <Panel title={'Resources · ' + r.files.length} icon="FolderOpen">
-          <Field type="search" label="Search filenames" bind:value={resourceFilter} />
-          {@const matches = r.files.filter((f) =>
-            f.name.toLowerCase().includes(resourceFilter.toLowerCase()),
-          )}
-          {#each matches.slice(0, 200) as f, i (i)}<Layout kind="between">
-              <strong>{f.name}</strong><Note>
-                {f.size.toLocaleString()} bytes · {f.detail ??
-                  (f.available ? 'Read' : 'Metadata only')}
-              </Note>
-            </Layout>{/each}
-          {#if matches.length > 200}<Note>
-              Showing the first 200 matches. Refine the filename to see more.
-            </Note>{/if}
-        </Panel>
+        <Resources
+          report={r}
+          bind:filters={resources}
+          open={(id) => viewScope(r?.issues[id]?.map ?? -1, id)}
+        />
       {:else}
         <PageHeader
           title="Snapshots"

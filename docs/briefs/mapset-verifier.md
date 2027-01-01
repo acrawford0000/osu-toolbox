@@ -1,5 +1,9 @@
 # mapset-verifier working brief
 
+## Toolbox resources
+
+The existing Overview reads media summaries from the immutable report. Search and filters now precede pagination. The saved-set fixture in [the route spec](../../tests/mapset-verifier.spec.ts) covers 205 files, matching basenames, metadata only, dimensions, audio tracks, codec fields, Home, hidden findings and jumps without rechecking. Spectrum analysis, broader native fixtures and cold and warm measurements remain open.
+
 ## Slint migration
 
 User approved the released Toolbox layout for Toolbox only and waived the A/B/C pause. Preserve newer behavior, accessibility and offline use. The mapset-verifier workstream owns the module. Parent owns the host, verification and sign-off.

@@ -5,7 +5,7 @@ import type { Report } from '../modules/mapset-verifier/src/desktop';
 const button = (page: Page, name: string) => page.getByRole('button', { name, exact: true });
 async function enter(page: Page) {
   await page.setViewportSize({ width: 1500, height: 950 });
-  await page.goto('http://127.0.0.1:4420');
+  await page.goto(process.env.VERIFIER_TOOLBOX_URL ?? 'http://127.0.0.1:4420');
   await page.getByRole('link', { name: 'Open Mapset Verifier' }).click();
   await expect(page.getByRole('heading', { name: 'Choose a saved mapset' })).toBeVisible();
 }
@@ -79,7 +79,27 @@ test('saved sets, severity totals, hidden results, safe editor jumps and incompl
   const report: Report = {
     title: selection.title,
     artist: 'Fiction',
-    files: [],
+    files: [
+      ...Array.from({ length: 201 }, (_, i) => ({
+        name: 'samples/' + i + '.wav',
+        size: 10,
+        available: true,
+      })),
+      {
+        name: 'audio/theme.ogg',
+        size: 3210,
+        available: true,
+        detail: 'Ogg Vorbis · 1:23 · 160 kbps · 44.1 kHz stereo',
+      },
+      { name: 'backup/theme.ogg', size: 42, available: false },
+      { name: 'illustration.jpg', size: 200, available: true, detail: 'Background · 1920 × 1080' },
+      {
+        name: 'story.mp4',
+        size: 10432,
+        available: true,
+        detail: 'MP4 · 1280 × 720 · no audio track',
+      },
+    ],
     warnings: [],
     maps: ['Insane', 'Expert'].map((name, i) => ({
       name,
@@ -104,6 +124,7 @@ test('saved sets, severity totals, hidden results, safe editor jumps and incompl
         map: 0,
         level: 'Problem',
         time: 84375,
+        file: 'audio/theme.ogg',
         message: 'Conflicting points.',
         evidence: [],
       },
@@ -112,6 +133,7 @@ test('saved sets, severity totals, hidden results, safe editor jumps and incompl
         map: 0,
         level: 'Minor',
         time: 90000,
+        file: 'audio/theme.ogg',
         message: 'Different volumes.',
         evidence: [],
       },
@@ -171,6 +193,35 @@ test('saved sets, severity totals, hidden results, safe editor jumps and incompl
   await page.getByRole('button', { name: 'Open ' + selection.title }).click();
   const negligible = page.getByRole('checkbox', { name: 'Show negligible (2)' });
   await expect(negligible).not.toBeChecked();
+  await button(page, 'Overview').click();
+  const search = page.getByLabel('Search filenames or media details');
+  const filterFiles = page.getByLabel('File evidence');
+  await button(page, 'Next page').click();
+  await expect(button(page, 'Inspect samples/25.wav')).toBeVisible();
+  await search.fill('1920');
+  await button(page, 'Inspect illustration.jpg').click();
+  await expect(page.getByText('16:9', { exact: true })).toBeVisible();
+  await search.fill('');
+  await page.getByLabel('File type').selectOption('Video');
+  await button(page, 'Inspect story.mp4').click();
+  await expect(page.getByText('no audio track', { exact: true })).toBeVisible();
+  await button(page, 'Clear file filters').click();
+  await expect(search).toBeFocused();
+  await filterFiles.selectOption('metadata');
+  await button(page, 'Inspect backup/theme.ogg').click();
+  await expect(page.getByText('No visible findings linked to this file.')).toBeVisible();
+  await filterFiles.selectOption('findings');
+  await expect(button(page, 'Inspect backup/theme.ogg')).toHaveCount(0);
+  await button(page, 'Inspect audio/theme.ogg').click();
+  await expect(page.getByText('44.1 kHz stereo', { exact: true })).toBeVisible();
+  await expect(page.getByText(/Different volumes/)).toHaveCount(0);
+  await page.getByRole('link', { name: 'Back to Toolbox' }).click();
+  await page.getByRole('link', { name: 'Open Mapset Verifier' }).click();
+  await expect(filterFiles).toHaveValue('findings');
+  await page
+    .getByRole('button', { name: /Problem · Concurrent timing points · Conflicting points/ })
+    .click();
+  expect(run).toBe(1);
   await button(page, 'Jump in editor').click();
   await negligible.click();
   await expect(negligible).toBeChecked();
