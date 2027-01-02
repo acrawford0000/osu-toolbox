@@ -35,11 +35,11 @@ In Toolbox, **Home layout** sits above the four settings cards. **Game installat
 
 ### Japanese song titles
 
-Choose **Global Settings → Japanese song titles**. **Original titles** is the default and restores the source spelling. **Prefer supplied romaji** uses a distinct Latin spelling from the map when available and otherwise tries an offline reading. **Prefer estimated romaji** tries the dictionary first. Use it if the supplied title is a translation or is wrong. If neither form is available the original remains visible.
+Choose **Global Settings → Japanese song titles**. **Original titles** is the default and restores the source spelling. **Prefer supplied romaji** uses a Latin spelling from the map when available. Without one, it tries an offline reading only for titles containing kana. **Prefer estimated romaji** tries the dictionary first. Use it if the supplied title is a translation or is wrong. If neither form is available the original remains visible.
 
-The preference updates other open Toolbox windows that share local storage. It applies to the music player and browser, Score Explorer, Beatmap Explorer, Beatmap Sync, Playstyle Analyzer, Replay Manager and Replay Viewer search. Switching keeps the current queue, selection and search. It needs no rescan or dictionary download. It leaves game files, stored names and exports alone. If storage is blocked the choice lasts only in the current window.
+The preference updates other open Toolbox windows that share local storage. It applies to the music player and browser, Score Explorer, Beatmap Explorer, Beatmap Sync, Playstyle Analyzer, Replay Manager and Replay Viewer search. It also covers collection rows, Beatmap Auditor, Mapset Verifier previews, installed PP recommendations and opened Mapping tools copies. Switching keeps the current queue, selection and search. It needs no rescan or dictionary download. It leaves game files, stored names and exports alone. If storage is blocked the choice lasts only in the current window.
 
-Names and titles written only in kanji may have several readings or belong to another language. Check the source spelling before relying on an estimate. [Search by either form](search.md#japanese-song-titles) in supported library views.
+Names and titles written only in kanji may have several readings or belong to another language. Without kana, an estimated reading keeps the original alongside it, as in **senbonzakura (千本桜)**. Mixed titles with unsupported scripts keep their original spelling. [Search by either form](search.md#japanese-song-titles) in supported library views.
 
 ### Choose beatmap mirrors
 

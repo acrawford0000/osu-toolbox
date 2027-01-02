@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { songTitle } from '@osu-toolbox/ui';
   import { tick } from 'svelte';
   import { MediaQuery } from 'svelte/reactivity';
   const small = new MediaQuery('(max-width: 620px)');
@@ -218,7 +219,7 @@
       <MediaCover
         size="compact"
         src={cover(map)}
-        heading={map.title}
+        heading={songTitle(map)}
         byline={map.artist}
         detail={map.difficulty}
         rating={map.stars.toFixed(2)}
@@ -310,7 +311,7 @@
                 <MediaCover
                   size="thumb"
                   src={cover(m)}
-                  heading={m.title}
+                  heading={songTitle(m)}
                   byline={m.artist}
                 /><Layout kind="tight">
                   <Button
@@ -318,10 +319,10 @@
                     size="auto"
                     id={'pick-' + m.revision}
                     aria-pressed={m.revision === map.revision}
-                    aria-label={'Select ' + m.title + ' · ' + m.difficulty}
+                    aria-label={'Select ' + songTitle(m) + ' · ' + m.difficulty}
                     onclick={() => choose(m)}
                   >
-                    {m.title}
+                    {songTitle(m)}
                   </Button><LabelValue tone="muted" size="tiny">
                     {m.artist} · {m.difficulty}
                   </LabelValue>
@@ -344,7 +345,7 @@
     <Layout kind="compact">
       <Layout kind="between">
         <Layout kind="tight">
-          <LabelValue size="large">{map.title} · {map.difficulty}</LabelValue>
+          <LabelValue size="large">{songTitle(map)} · {map.difficulty}</LabelValue>
           <LabelValue tone="muted" size="small">
             {map.artist} · {map.stars.toFixed(2)}★ · {combo(map, preset)} · {pattern(map)}
           </LabelValue>
@@ -380,7 +381,7 @@
       {@const m = row.map}
       <MediaCard
         id={'pick-' + m.revision}
-        label={'Select ' + m.title + ' · ' + m.difficulty}
+        label={'Select ' + songTitle(m) + ' · ' + m.difficulty}
         selected={m.revision === map.revision}
         onclick={() => choose(m)}
       >
@@ -388,7 +389,7 @@
           compact={small.current}
           selected={m.revision === map.revision}
           src={cover(m)}
-          heading={page * count + i + 1 + '. ' + m.title}
+          heading={page * count + i + 1 + '. ' + songTitle(m)}
           byline={m.artist + ' · ' + m.difficulty}
         >
           <Layout kind="row">

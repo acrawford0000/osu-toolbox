@@ -2,6 +2,7 @@
   import { onMount } from 'svelte';
   import {
     Button,
+    songTitle,
     Icon,
     Field,
     Layout,
@@ -201,11 +202,18 @@
       <Layout kind="grid">
         {#each page.items as entry (entry.id)}
           {@const preview = page.previews?.[entry.id]}
+          {@const heading = preview?.title
+            ? songTitle({
+                title: preview.titleOriginal || preview.title,
+                titleReading: preview.titleReading,
+                titleRomanized: preview.title,
+              })
+            : entry.title}
           {@const mapper = preview?.mapper ? 'Mapped by ' + preview.mapper : 'Unknown mapper'}
           {@const byline = preview?.artist ? preview.artist + ' · ' + mapper : mapper}
           {@const label =
-            preview?.title && !entry.title.includes(preview.title)
-              ? entry.title + ' · ' + preview.title + ' · ' + byline
+            heading && !entry.title.includes(heading)
+              ? entry.title + ' · ' + heading + ' · ' + byline
               : entry.title + ' · ' + mapper}
           <div title={entry.title} {@attach preview?.hasArtwork && picker.cover(verifier, entry)}>
             <MediaCard
@@ -218,7 +226,7 @@
               <MediaCover
                 size="preview"
                 src={picker.images[entry.id]}
-                heading={preview?.title || entry.title}
+                {heading}
                 detail={cardDetail(entry, preview)}
                 {byline}
               />

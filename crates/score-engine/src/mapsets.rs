@@ -98,6 +98,12 @@ pub struct Page {
 pub struct Preview {
     /// Saved song title, independent of the folder label.
     pub title: String,
+    /// Original title when the saved preview uses a distinct Latin spelling.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub title_original: Option<String>,
+    /// Optional offline reading of the original title.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub title_reading: Option<String>,
     /// Artist credited in this saved difficulty.
     pub artist: String,
     /// Saved Creator or Realm author. Empty when the attribution is unknown.
@@ -173,8 +179,16 @@ fn stable_preview(
     map: &Path,
     remaining: &mut usize,
 ) -> Option<Preview> {
-    let preview = |song: &str, artist: &str, mapper: &str, background: Option<PathBuf>| Preview {
-        title: title(song),
+    let preview = |song: &str,
+                   supplied: Option<&str>,
+                   artist: &str,
+                   mapper: &str,
+                   background: Option<PathBuf>| Preview {
+        title: title(supplied.filter(|s| !s.trim().is_empty()).unwrap_or(song)),
+        title_original: supplied
+            .filter(|s| *s != song && !song.is_empty())
+            .map(|_| title(song)),
+        title_reading: crate::readings::reading(song),
         artist: title(artist),
         mapper: title(mapper),
         has_artwork: background.is_some(),
@@ -191,7 +205,8 @@ fn stable_preview(
         && let Some(meta) = crate::catalog::preview(db, &file)
     {
         return Some(preview(
-            meta.title_romanized.as_deref().unwrap_or(&meta.title),
+            &meta.title,
+            meta.title_romanized.as_deref(),
             meta.artist_romanized.as_deref().unwrap_or(&meta.artist),
             &meta.mapper,
             meta.background.and_then(|name| {
@@ -206,10 +221,8 @@ fn stable_preview(
     *remaining -= data.len();
     let metadata = osu_media::parse(&data).ok()?;
     Some(preview(
-        metadata
-            .title_romanized
-            .as_deref()
-            .unwrap_or(&metadata.title),
+        &metadata.title,
+        metadata.title_romanized.as_deref(),
         metadata
             .artist_romanized
             .as_deref()
@@ -378,6 +391,10 @@ pub fn search(
         for row in rows {
             let preview = Preview {
                 title: title(&row.title),
+                title_original: row.title_original.as_deref().map(title),
+                title_reading: crate::readings::reading(
+                    row.title_original.as_deref().unwrap_or(&row.title),
+                ),
                 artist: title(&row.artist),
                 mapper: title(&row.mapper),
                 has_artwork: row.background.is_some(),

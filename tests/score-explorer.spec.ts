@@ -973,7 +973,10 @@ async function importedScores(page: Page) {
     Object.assign(window, {
       isTauri: true,
       __TAURI_INTERNALS__: {
-        async invoke(command: string, args?: { id: string; revision: string; open?: boolean }) {
+        async invoke(
+          command: string,
+          args?: { id: string; revision: string; open?: boolean; scoreId?: string },
+        ) {
           if (command === 'update_startup')
             return Promise.resolve({
               enabled: true,
@@ -1004,7 +1007,20 @@ async function importedScores(page: Page) {
             case 'score_prioritize':
               return;
             case 'score_replays':
-              return { available: [], warning: false };
+              return {
+                available: sessionStorage.localReplay ? [sessionStorage.localReplay] : [],
+                warning: false,
+              };
+            case 'viewer_open':
+              sessionStorage.viewerId = args?.scoreId;
+              throw Error('Stop at the local viewer boundary');
+            case 'score_online_replay':
+            case 'viewer_online':
+              sessionStorage.replayOnline = command;
+              throw Error('Unexpected online request');
+            case 'score_export_replay':
+              sessionStorage.replayExport = JSON.stringify(args);
+              return true;
             case 'score_link':
               if (args?.open === true) {
                 document.documentElement.dataset.scoreRequest = JSON.stringify(args);
@@ -1088,6 +1104,58 @@ async function importedScores(page: Page) {
     });
   }, sample()[0]!);
 }
+
+test('direct local replay actions preserve the score result and separate export', async ({
+  page,
+}) => {
+  await importedScores(page);
+  await page.addInitScript(() => {
+    sessionStorage.localReplay = 'score-2';
+  });
+  await page.setViewportSize({ width: 420, height: 790 });
+  await start(page);
+  await button(page, 'Open imported scores').click();
+  const view = button(page, 'View replay for Song 2');
+  const save = button(page, 'Export replay for Song 2');
+  const inspect = page.getByRole('button', { name: /^Inspect Song 2/ });
+  await expect(view).toBeVisible();
+  await expect(button(page, 'View replay for Song 1')).toHaveCount(0);
+  const search = page.getByRole('searchbox');
+  await search.fill('Song');
+  for (const table of [false, true]) {
+    if (table) await button(page, 'Table').click();
+    else {
+      for (const control of [view, save]) {
+        expect(
+          await control.evaluate((element) => {
+            const card = element.closest('article')!.getBoundingClientRect();
+            const box = element.getBoundingClientRect();
+            return box.left >= card.left && box.right <= card.right;
+          }),
+        ).toBe(true);
+      }
+    }
+    await view.focus();
+    await view.press('Enter');
+    await expect(page).toHaveURL(/#replay-viewer$/);
+    await expect.poll(() => page.evaluate(() => sessionStorage.viewerId)).toBe('score-2');
+    expect(await page.evaluate(() => sessionStorage.replayExport)).toBeUndefined();
+    await page.evaluate(() => sessionStorage.removeItem('viewerId'));
+    await page.goBack();
+    await expect(inspect).toBeFocused();
+    await expect(search).toHaveValue('Song');
+    await expect(page.getByRole('dialog', { name: 'Play details' })).toHaveCount(0);
+  }
+  await save.press('Enter');
+  await expect(page.getByText('Replay exported.', { exact: true })).toBeVisible();
+  expect(await page.evaluate(() => JSON.parse(sessionStorage.replayExport))).toEqual({
+    id: 'score-2',
+    online: false,
+  });
+  expect(await page.evaluate(() => sessionStorage.replayOnline)).toBeUndefined();
+  await expect(page).toHaveURL(/#score-explorer$/);
+  await expect(page.getByRole('dialog', { name: 'Play details' })).toHaveCount(0);
+});
 
 test('score collections use packed revisions once, reject stale saved filters and recover after a scan', async ({
   page,

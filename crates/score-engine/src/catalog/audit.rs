@@ -62,6 +62,7 @@ struct Entry {
     asset: usize,
     revision: String,
     title: String,
+    title_romanized: Option<String>,
     artist: String,
     difficulty: String,
 }
@@ -218,7 +219,7 @@ fn entries(
             .as_bytes()
             .map_err(|_| Error::Unmanaged)?;
         budget = budget
-            .checked_sub(bytes.len() + 256)
+            .checked_sub(bytes.len() + 280)
             .ok_or(Error::Unmanaged)?;
         if items.len() >= maps::MAX_MAPS || bytes.len() > 512 * 1024 {
             return Err(Error::Unmanaged);
@@ -245,6 +246,14 @@ fn entries(
             path: PathBuf::from(map.path),
             revision: map.hash,
             title: display(&map.title),
+            title_romanized: map.title_romanized.filter(|name| {
+                name != &map.title
+                    && name.len() <= 512
+                    && !name.trim().is_empty()
+                    && !name.contains(['/', '\\'])
+                    && !map.title.contains(['/', '\\'])
+                    && !name.chars().any(char::is_control)
+            }),
             artist: display(&map.artist),
             difficulty: display(&map.difficulty),
         });
@@ -522,6 +531,7 @@ mod tests {
             asset: 0,
             revision: format!("{:x}", md5::compute(bytes)),
             title: String::new(),
+            title_romanized: None,
             artist: String::new(),
             difficulty: String::new(),
         };

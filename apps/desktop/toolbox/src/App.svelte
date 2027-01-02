@@ -274,8 +274,8 @@
         {#if songTitles.mode !== 'original'}
           <Note>
             {songTitles.mode === 'supplied'
-              ? 'Missing Latin titles use offline estimates.'
-              : 'Offline estimates take priority over supplied Latin titles.'}
+              ? 'Without a Latin title, only songs with kana use an offline estimate.'
+              : 'Offline estimates take priority. Titles without kana keep the original alongside the estimate.'}
             Names and kanji can be misread. Search by original title or romaji.
           </Note>
         {/if}

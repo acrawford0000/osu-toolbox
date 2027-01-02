@@ -96,7 +96,14 @@ export type Request =
   | { kind: 'folder' }
   | { kind: 'recheck'; run: number }
   | { kind: 'set'; installation: string; id: string };
-export type Preview = { title: string; artist: string; mapper: string; hasArtwork: boolean };
+export type Preview = {
+  title: string;
+  titleOriginal?: string;
+  titleReading?: string;
+  artist: string;
+  mapper: string;
+  hasArtwork: boolean;
+};
 export type Page = {
   total: number;
   items: Selection[];

@@ -32,6 +32,12 @@ pub struct Candidate {
     pub mode: u8,
     /// Song title.
     pub title: String,
+    /// Offline estimate for local display only. Excluded from pool exports.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub title_reading: Option<String>,
+    /// Supplied Latin metadata for local display only.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub title_romanized: Option<String>,
     /// Song artist.
     pub artist: String,
     /// Difficulty name.
@@ -58,10 +64,14 @@ pub struct Candidate {
 /// ```
 #[must_use]
 pub fn project(bytes: &[u8]) -> Option<Candidate> {
-    calculate(bytes, None)
+    calculate(bytes, None, false)
 }
 
-fn calculate(bytes: &[u8], cached: Option<(PatternSource, Vec<String>)>) -> Option<Candidate> {
+fn calculate(
+    bytes: &[u8],
+    cached: Option<(PatternSource, Vec<String>)>,
+    local: bool,
+) -> Option<Candidate> {
     let meta = osu_media::parse(bytes).ok()?;
     let id = meta.beatmap_id?;
     let set = meta.set_id?;
@@ -162,6 +172,14 @@ fn calculate(bytes: &[u8], cached: Option<(PatternSource, Vec<String>)>) -> Opti
         set,
         revision: meta.hash,
         mode,
+        title_reading: if local {
+            crate::readings::reading(&meta.title)
+        } else {
+            None
+        },
+        title_romanized: meta.title_romanized.filter(|s| {
+            local && s != &meta.title && s.len() <= 512 && !s.chars().any(char::is_control)
+        }),
         title: meta.title,
         artist: meta.artist,
         difficulty: meta.difficulty,
@@ -289,7 +307,7 @@ impl Profile {
             }
             let (bytes, clients) = copies(&db, &roots, &hash, &mut budget)?;
             let Some(bytes) = bytes else { continue };
-            let Some(mut candidate) = calculate(&bytes, labels.remove(&hash)) else {
+            let Some(mut candidate) = calculate(&bytes, labels.remove(&hash), true) else {
                 continue;
             };
             if candidate.mode != mode || candidate.revision != hash {

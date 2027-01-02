@@ -2,6 +2,7 @@
   import { Button } from './ui/button';
   import { copyKey, copyOptions, type CopyHead } from '../music';
   import { playback } from './playback.svelte';
+  import { songTitle } from '../song-titles.svelte';
   import Icon from './Icon.svelte';
   import Modal from './Modal.svelte';
   import Select from './Select.svelte';
@@ -28,7 +29,7 @@
   let done = $state(false);
   let status = $state('');
   let revision = $state('');
-  let title = $state('');
+  let selectedMap = $state.raw<Parameters<typeof songTitle>[0] & { difficulty: string }>();
   const options = $derived([{ value: '', label: 'New Toolbox copy' }, ...copyOptions(heads)]);
   async function load() {
     if (!api) return;
@@ -47,7 +48,7 @@
   async function show() {
     if (!api || busy) return;
     revision = hash?.toLowerCase() ?? '';
-    title = label ?? '';
+    selectedMap = undefined;
     status = name = target = '';
     done = failed = false;
     open = true;
@@ -55,8 +56,7 @@
     const lookup = api.maps([revision], '').catch(() => []);
     await load();
     const map = (await lookup)[0];
-    if (map && open && revision === hash?.toLowerCase())
-      title = map.title + ' [' + map.difficulty + ']';
+    if (map && open && revision === hash?.toLowerCase()) selectedMap = map;
   }
   async function save() {
     if (!api || busy || done) return;
@@ -112,7 +112,9 @@
     >
       <Layout kind="inset">
         {#if revision}
-          <strong>{title}</strong>
+          <strong title={selectedMap?.title}>
+            {selectedMap ? songTitle(selectedMap) + ' [' + selectedMap.difficulty + ']' : label}
+          </strong>
           <Note>Exact revision · {revision}</Note>
         {/if}
         {#if !done}

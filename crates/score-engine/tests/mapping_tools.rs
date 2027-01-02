@@ -233,7 +233,7 @@ fn mixed_lazer_import_preview_apply_and_restore() {
     let chart = |delta: i32| {
         use std::fmt::Write;
         let mut text = String::from(
-            "\u{feff}osu file format v128\r\n[General]\r\nMode: 0\r\n[Metadata]\r\nTitle:Mixed\r\nVersion:Test\r\n[Difficulty]\r\nSliderMultiplier:1\r\n[TimingPoints]\r\n0,500,4,2,0,70,1,0\r\n[HitObjects]\r\n",
+            "\u{feff}osu file format v128\r\n[General]\r\nMode: 0\r\n[Metadata]\r\nTitle:Mixed\r\nTitleUnicode:夜の歌\r\nVersion:Test\r\n[Difficulty]\r\nSliderMultiplier:1\r\n[TimingPoints]\r\n0,500,4,2,0,70,1,0\r\n[HitObjects]\r\n",
         );
         for i in 0..441 {
             let fields = if i < 171 {
@@ -258,12 +258,22 @@ fn mixed_lazer_import_preview_apply_and_restore() {
         Response::Valid
     ));
     let Response::Snapshot {
-        times, kinds, ends, ..
+        copy,
+        song,
+        times,
+        kinds,
+        ends,
+        ..
     } = run(dir, Request::Open { name, text })
     else {
         panic!("open")
     };
     assert_eq!(times.len(), 441);
+    assert_eq!(copy.title, "夜の歌 [Test]");
+    assert_eq!(
+        serde_json::to_value(song).unwrap()["titleReading"],
+        "yoru no uta"
+    );
     assert_eq!(kinds.iter().filter(|&&k| k == "slider").count(), 171);
     assert_eq!(kinds.iter().filter(|&&k| k == "circle").count(), 270);
     assert_eq!((times[0], ends[0]), (205., 705.));

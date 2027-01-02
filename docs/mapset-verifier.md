@@ -6,6 +6,8 @@
 
 ## Start with the mapper's task
 
+The picker searches [saved labels and estimated readings](search.md#japanese-song-titles) before counting results. Preview headings follow [Japanese song titles](toolbox.md#japanese-song-titles). Older cached lazer previews can show only their previously saved spelling until the library changes. The combined label remains searchable.
+
 Open **Toolbox → Mapset Verifier**. Choose **Try example** to explore a fictional set, **Open mapset folder** for a folder with saved `.osu` files, or browse a shared stable or lazer installation. A saved mapset needs no score, online ID or API connection. The verifier reads game data without writing to it.
 
 1. Start in **Findings**. Pick a difficulty, group by check or category, filter, then select a finding to inspect its evidence. General covers shared resources. Correct an inferred difficulty tier if necessary.

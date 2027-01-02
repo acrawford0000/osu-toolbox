@@ -40,10 +40,13 @@ export class EntryList {
       .map((row, i) => ({ row, pos: i + 1, map: this.maps[row.hash] }))
       .filter(({ row, map }) => {
         if (this.missingOnly && map) return false;
+        if (!terms[0]) return true;
         const text = [
           row.hash,
           map?.artist,
           map?.title,
+          map?.titleRomanized,
+          map?.titleReading?.replace(/\s+/g, ''),
           map?.difficulty,
           map?.mapper,
           !map ? 'missing' : '',

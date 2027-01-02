@@ -94,17 +94,25 @@ impl Lookup<'_> {
         let current = previous == revision;
         let query = if current { self.query.as_str() } else { "" };
         let mut stmt = tx.prepare(
-            "SELECT folder,modified FROM catalog_sets_stable
-             WHERE installation=?1 AND (?2='' OR instr(folded,?2))",
+            "SELECT folder,modified,instr(folded,?2) FROM catalog_sets_stable
+             WHERE installation=?1",
         )?;
         let mut rows = stmt.query(params![self.installation, query])?;
         let mut known = HashMap::new();
         let mut remaining = 64_usize << 20;
+        let mut scanned = 0_usize;
         while let Some(row) = rows.next()? {
-            if known.len().is_multiple_of(1024) && cancel() {
+            if scanned.is_multiple_of(64) && cancel() {
                 return Ok(None);
             }
+            scanned += 1;
             let name = row.get_ref(0)?.as_str()?;
+            if !query.is_empty()
+                && !row.get::<_, bool>(2)?
+                && !super::catalog::alias_matches(name, query)
+            {
+                continue;
+            }
             if name.len() > 1024
                 || name.contains('\0')
                 || Path::new(name).file_name() != Some(OsStr::new(name))

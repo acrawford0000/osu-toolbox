@@ -11,12 +11,15 @@ export interface Copy {
   source: string;
   status: Exclude<Kind, 'matching'> | 'readable';
   affected?: string;
+  song?: Pick<Finding, 'title' | 'titleReading' | 'titleRomanized'>;
   reason: string;
   checked: number;
 }
 export interface Finding {
   id: string;
   title: string;
+  titleReading?: string;
+  titleRomanized?: string;
   artist: string;
   asset?: string;
   difficulty: string;

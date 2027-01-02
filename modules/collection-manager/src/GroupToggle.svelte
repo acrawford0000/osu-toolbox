@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Button, Icon } from '@osu-toolbox/ui';
+  import { Button, Icon, songTitle } from '@osu-toolbox/ui';
   import type { EntryList, Row } from './draft.svelte';
 
   let { entries, row }: { entries: EntryList; row: Row } = $props();
@@ -14,7 +14,7 @@
     size="sm"
     variant="secondary"
     aria-expanded={!collapsed}
-    aria-label={(collapsed ? 'Expand ' : 'Collapse ') + map?.title}
+    aria-label={(collapsed ? 'Expand ' : 'Collapse ') + (map ? songTitle(map) : '')}
     onclick={() => entries.toggle(key)}
   >
     <Icon name={collapsed ? 'ChevronRight' : 'ChevronDown'} />

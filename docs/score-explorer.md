@@ -63,6 +63,8 @@ Try `ar>10 stars>5`. Approach rate uses the play’s mods and clock speed. AR9 w
 
 ## Compare attempts
 
+With a verified local replay, use **View replay** on a score card or table row to open it in Replay Viewer. **Back** restores the same results and focuses the play's Inspect button. **Export replay** saves a separate copy. Both actions work offline. If no local replay is available, open play details for online options.
+
 Choose Cards or Table and open a play. The popup contains the cover, difficulty, judgments, PP, FC estimate, retry and available replay actions, and the attempt comparison. Go to another play using the controls at the top or select an earlier attempt in the history. The comparison can include a play outside the current filters. Escape or Close returns focus to the opener without rearranging the page.
 
 Choose **Open score page** to send the official osu! address for the selected imported play to your default browser. Play details stays open. Toolbox resolves the ID locally. The browser needs a connection to load the page. A successful handoff does not verify that the score or replay is still public.

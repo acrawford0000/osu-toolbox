@@ -133,6 +133,50 @@ pub struct Version {
     pub label: String,
 }
 
+/// Display-only title from the verified chart. Copy labels stay version-bound.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SongLabel {
+    title: String,
+    title_reading: Option<String>,
+    title_romanized: Option<String>,
+    difficulty: String,
+}
+
+fn song_label(copy: &CopyInfo, bytes: &[u8]) -> Option<Box<SongLabel>> {
+    if copy.title.is_ascii() {
+        return None;
+    }
+    let meta = osu_media::parse(bytes).ok()?;
+    if meta.title.is_empty()
+        || meta.title.len() > 384
+        || meta.difficulty.len() > 256
+        || meta
+            .title
+            .chars()
+            .chain(meta.difficulty.chars())
+            .any(char::is_control)
+    {
+        return None;
+    }
+    let label = if meta.difficulty.is_empty() {
+        meta.title.clone()
+    } else {
+        format!("{} [{}]", meta.title, meta.difficulty)
+    };
+    if copy.title != label {
+        return None;
+    }
+    Some(Box::new(SongLabel {
+        title_reading: crate::readings::reading(&meta.title),
+        title_romanized: meta
+            .title_romanized
+            .filter(|s| s.len() <= 512 && !s.chars().any(char::is_control)),
+        title: meta.title,
+        difficulty: meta.difficulty,
+    }))
+}
+
 /// Bounded IPC results. File content remains native.
 #[derive(Debug, Serialize)]
 #[serde(untagged)]
@@ -141,6 +185,9 @@ pub enum Response {
     Copies(Vec<CopyInfo>),
     /// Verified view of a version.
     Snapshot {
+        /// Optional display metadata for this verified version only.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        song: Option<Box<SongLabel>>,
         /// Current identity and head.
         copy: CopyInfo,
         /// Version under inspection.
@@ -317,6 +364,7 @@ fn snapshot(db: &Connection, copy: CopyInfo, shown: u32, edit: Shift) -> Result<
         return Err(Failure::Damaged);
     }
     Ok(Response::Snapshot {
+        song: song_label(&copy, &edit.bytes),
         copy,
         shown,
         times: edit.times,

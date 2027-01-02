@@ -33,6 +33,8 @@ pub struct MapsetPreview {
     pub set: Mapset,
     /// Saved song title for a report-style heading.
     pub title: String,
+    /// Distinct Unicode spelling, when also supplied.
+    pub title_original: Option<String>,
     /// Saved artist, independent of punctuation in the title.
     pub artist: String,
     /// Username of the linked author of the representative difficulty.
@@ -53,6 +55,7 @@ struct Links {
 
 struct DisplayMetadata {
     title: String,
+    title_original: Option<String>,
     artist: String,
     author: Option<u64>,
     background: String,
@@ -216,6 +219,7 @@ impl<F: FnMut() -> bool> Tables<F> {
             let author = p.link("Author")?;
             let background = p.text("BackgroundFile")?;
             let titles = p.text("Title")?;
+            let unicode = p.text("TitleUnicode")?;
             let artists = p.text("Artist")?;
             for (i, &key) in p.leaf.keys.iter().enumerate() {
                 if wanted.contains(&key) {
@@ -227,16 +231,29 @@ impl<F: FnMut() -> bool> Tables<F> {
                         .optional(i)?
                         .filter(|s| s.len() <= 4096)
                         .unwrap_or_default();
-                    let title = titles.optional(i)?.unwrap_or_default().trim();
+                    let supplied = titles.optional(i)?.unwrap_or_default().trim();
+                    let original = unicode.optional(i)?.unwrap_or_default().trim();
+                    let title = if supplied.is_empty() {
+                        original
+                    } else {
+                        supplied
+                    };
+                    let distinct = (!original.is_empty() && original != title).then_some(original);
                     let artist = artists.optional(i)?.unwrap_or_default().trim();
                     let background = name.replace('\\', "/").to_lowercase();
                     remaining = remaining
-                        .checked_sub(title.len() + artist.len() + background.len())
+                        .checked_sub(
+                            title.len()
+                                + distinct.map_or(0, str::len)
+                                + artist.len()
+                                + background.len(),
+                        )
                         .ok_or(Error::Limit)?;
                     details.insert(
                         key,
                         DisplayMetadata {
                             title: title.to_owned(),
+                            title_original: distinct.map(str::to_owned),
                             artist: artist.to_owned(),
                             author: user,
                             background,
@@ -268,10 +285,14 @@ impl<F: FnMut() -> bool> Tables<F> {
                 let username = meta.author.and_then(|key| authors.get(&key));
                 remaining = remaining
                     .checked_sub(
-                        meta.title.len() + meta.artist.len() + username.map_or(0, String::len),
+                        meta.title.len()
+                            + meta.title_original.as_ref().map_or(0, String::len)
+                            + meta.artist.len()
+                            + username.map_or(0, String::len),
                     )
                     .ok_or(Error::Limit)?;
                 result[i].title.clone_from(&meta.title);
+                result[i].title_original.clone_from(&meta.title_original);
                 result[i].artist.clone_from(&meta.artist);
                 if let Some(username) = username {
                     result[i].mapper.clone_from(username);
@@ -549,6 +570,7 @@ fn preview_rows(
                 MapsetPreview {
                     set: row.set,
                     title: String::new(),
+                    title_original: None,
                     artist: String::new(),
                     mapper: String::new(),
                     background: None,
@@ -608,10 +630,39 @@ pub fn mapset_page(
         return Err(Error::Limit);
     }
     let query = query.trim().to_lowercase();
+    mapset_page_matching(
+        root,
+        |label| query.is_empty() || label.to_lowercase().contains(&query),
+        offset,
+        limit,
+        cancelled,
+    )
+}
+
+/// Match a local catalog label before paging. Only the selected page requires
+/// preview data. The caller can reuse its own offline search rules.
+///
+/// # Errors
+/// Returns the same errors as [mapsets], or [Error::Limit] for invalid page sizes.
+pub fn mapset_page_matching(
+    root: &Path,
+    mut matches: impl FnMut(&str) -> bool,
+    offset: usize,
+    limit: usize,
+    cancelled: impl FnMut() -> bool,
+) -> Result<(Vec<MapsetPreview>, usize), Error> {
+    if !(1..=100).contains(&limit) {
+        return Err(Error::Limit);
+    }
     reader::snapshot(root, cancelled, |scratch, cancel| {
         let mut rows = Tables::open(reader::file(scratch)?, &mut *cancel)?.list()?;
-        if !query.is_empty() {
-            rows.retain(|row| row.set.title.to_lowercase().contains(&query));
+        let mut stopped = false;
+        rows.retain(|row| {
+            stopped = stopped || cancel();
+            !stopped && matches(&row.set.title)
+        });
+        if stopped {
+            return Err(Error::Cancelled);
         }
         let total = rows.len();
         rows.sort_unstable_by(|a, b| {

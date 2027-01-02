@@ -23,6 +23,8 @@ export type SourcePage = {
 export type Difficulty = {
   revision: string;
   title: string;
+  titleReading?: string;
+  titleRomanized?: string;
   artist: string;
   mapper: string;
   difficulty: string;
