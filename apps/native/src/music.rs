@@ -944,8 +944,11 @@ mod tests {
             revision: rev.into(),
             title: "Same".into(),
         };
-        let mut queue = Queue::default();
-        queue.temporary = Some(song("A"));
+        let mut queue = Queue {
+            temporary: Some(song("A")),
+            ..Queue::default()
+        };
+        assert!(!queue.can_previous());
         queue.temporary = Some(song("B"));
         assert!(!queue.can_previous());
         assert!(!queue.step(false, false));
@@ -954,6 +957,7 @@ mod tests {
         queue.filter("second");
         assert!(queue.step(true, false));
         queue.temporary = Some(song("A"));
+        assert!(queue.can_previous());
         queue.temporary = Some(song("B"));
         assert!(queue.selected().is_none());
         let mut next = queue.clone();
