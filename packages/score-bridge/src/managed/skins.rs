@@ -1,5 +1,6 @@
 //! Read only the assets needed by Replay Viewer from selected and installed skins.
 mod assets;
+mod image;
 mod installed;
 mod mixer;
 mod studio;
@@ -7,6 +8,7 @@ mod studio;
 use super::{LOCAL_ONLY, PICKER_BUSY, Reply, archive, blocking};
 use assets::{BAD, ENTRIES, Files, LARGE, MAX};
 use base64::{Engine, engine::general_purpose::STANDARD};
+pub use image::*;
 pub use installed::{InstalledSkin, InstalledSkins};
 pub use mixer::*;
 use std::{collections::BTreeMap, fs, path::Path};

@@ -6743,6 +6743,7 @@ dependencies = [
  "osu-lazer",
  "osu-media",
  "osu-replay",
+ "png",
  "same-file",
  "score-engine",
  "serde",
