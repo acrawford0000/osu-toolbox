@@ -21,6 +21,10 @@ Use Rust for stable and lazer gameplay across standard, taiko, catch and mania. 
 
 ## Current work
 
+- **Judgement boundaries** — Fourteen frozen synthetic inputs covered mania cutoffs, regrips, releases and reversing sliders. Expected event grades matched 9/14 before changes, 13/14 after the mania fix and 14/14 after checking overdue slider checkpoints as a group. The eight two-note client and ruleset checks also passed. Keep these cases separate from the real recording score target. Recheck ambiguous fractional inputs and dense ScoreV2 holds with independent client traces.
+
+- **HUD accuracy and rank** — Current accuracy and rank use client and ruleset judgements, including lazer slider ticks, repeats, tails and Classic tick weights. Imported minimum and maximum counters use a cached chart denominator. A synthetic recording with one 100 on a two-circle chart showed 33.33% current, 16.67% minimum and 66.67% maximum after its last frame. The browser check also covers reverse seek, completion and a failed status lookup label. No network lookup was made.
+
 - **HUD timing and text** — Use the latest object end for progress widgets, including an earlier hold that outlasts the final tap. In a synthetic four-ruleset check the default counters and two playback info lines needed 23 width measurements on first draw, zero on an unchanged redraw and 15 after changing the counters. The focused browser fixture checks identical pixels on repeat. These are Canvas operation counts, with no inference about desktop frame rates or GPU utilization.
 
 - **Detached results** — The main and detached event inspectors share final-result labels. Preserve explicit recorded zero PP and failed plays, mark missing PP and keep estimates separate. The owner sends formatted summaries without replay frames or score curves. Synthetic coverage compares both inspectors and checks missing, invalid and zero recorded PP.

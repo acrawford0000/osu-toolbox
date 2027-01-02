@@ -281,6 +281,29 @@ function sliderTracker(
   const other = action === 5 ? 10 : 5;
   let requireAction = !!(press && (r.frames[press.index - 1]?.[3] ?? 0) & other);
 
+  // Lazer's PostProcessHeadJudgement checks every overdue nested object
+  // against the cursor at the press. A single unreachable checkpoint loses
+  // the whole group, even if the slider has already returned to its head.
+  function overdueAt([time, x, y]: Frame) {
+    const interval = duration / o.spans;
+    if (o.time + interval * (o.ticks[0] ?? 1) > time) return;
+    const inside = (progress: number) => {
+      const [px, py] = at(o, progress);
+      return Math.hypot(field.x(px, i) - x, field.y(py, i) - y) <= field.radius * 2.4;
+    };
+    const span = clamp((time - o.time) / duration) * o.spans;
+    if (!inside(1 - Math.abs((span % 2) - 1))) return false;
+    // Every later span retraces this same set of tick positions. The head
+    // is already within one radius, so checking the first span suffices.
+    for (const tick of o.ticks) {
+      if (o.time + interval * tick > time) break;
+      if (!inside(tick)) return false;
+    }
+    return time < o.time + interval || inside(1);
+  }
+  const overdue =
+    !stable && press && head.time > o.time ? overdueAt(r.frames[press.index]!) : undefined;
+
   function update(cursor: Frame) {
     const [time, x, y, keys] = cursor;
     if (time >= head.time && !(keys & other)) requireAction = false;
@@ -293,7 +316,9 @@ function sliderTracker(
     const span = clamp((time - o.time) / duration) * o.spans;
     const [px, py] = stable ? stablePosition(o, time) : at(o, 1 - Math.abs((span % 2) - 1));
     const justHit = !stable && head.result && time === head.time;
-    const radius = field.radius * (tracking || justHit ? 2.4 : 1);
+    // After a failed catch-up, only the ball itself can restart tracking.
+    const expanded = justHit ? overdue !== false : tracking;
+    const radius = field.radius * (expanded ? 2.4 : 1);
     const inside = Math.hypot(field.x(px, i) - x, field.y(py, i) - y) <= radius;
     if (inside && !tracking) entered = time;
     tracking = inside;
@@ -329,6 +354,7 @@ function sliderTracker(
       return tracking && entered <= due ? due : undefined;
     }
     advance(lastCheck);
+    if (overdue !== undefined && time <= head.time) return overdue ? head.time : undefined;
     if (tail && !tracking) {
       while (frame < r.frames.length && r.frames[frame]![0] <= time && !tracking) {
         lastCheck = r.frames[frame]![0];
@@ -823,8 +849,8 @@ export function review(map: Beatmap, r: Replay) {
               if (t > end) break;
             }
             if (tracked) collected++;
-            if (!tracked && !tail && head.result && t >= head.time && !lost) {
-              broken(t, 'Slider break');
+            if (!tracked && !tail && head.result && (!stableOsu || t >= head.time) && !lost) {
+              broken(stableOsu ? t : Math.max(t, head.time), 'Slider break');
               lost = true;
             }
             // Lazer defers overdue checkpoints until the head has a result.

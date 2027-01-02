@@ -4,7 +4,7 @@ import { arc, fill, light, rect, sprite, stroke, type Context, type Scene } from
 import { before } from './drum.ts';
 import { clamp } from './playfield.ts';
 import { analysisFor } from './review.ts';
-import { estimateText, livePp, playbackLabel } from './performance.ts';
+import { accuracyMaximum, estimateText, livePp, playbackLabel } from './performance.ts';
 import { points, windows } from './windows.ts';
 import { lastEnd, rateAt } from './clock.ts';
 import { animated, skinImage } from './skin.ts';
@@ -21,12 +21,13 @@ type Judgement = {
   error: number | null;
   result: number;
   combo: number;
+  // Earned and possible accuracy points so far, including nested slider parts.
   value: number;
+  judged: number;
   movingError: number;
   ur?: number;
   successes: number;
   counts: readonly number[];
-  judged: number;
   legacyScore?: number;
 };
 // Stable ScoreV1 uses the original difficulty before mods. The native map
@@ -51,7 +52,7 @@ function scoreMultiplier(map: Beatmap, replay: Replay) {
   return difficulty * factor;
 }
 const byMap = new WeakMap<Beatmap, WeakMap<Replay, Judgement[]>>();
-export function skinJudgements(s: Scene) {
+export function skinJudgements(s: Pick<Scene, 'map' | 'replay'>) {
   if (s.replay.live) return [];
   let cache = byMap.get(s.map);
   if (!cache) {
@@ -68,6 +69,8 @@ export function skinJudgements(s: Scene) {
     successes = 0;
   const counts = [0, 0, 0, 0, 0, 0];
   const multiplier = scoreMultiplier(s.map, s.replay);
+  const lazer = s.replay.version >= 30_000_000;
+  const maximum = s.replay.mode === 3 && lazer ? 305 : 300;
   let score = 0,
     lastGrade = -1;
   const results = events.map(
@@ -82,6 +85,7 @@ export function skinJudgements(s: Scene) {
         bonus,
         spin,
         sliderEnd,
+        sliderPart,
         catchResult,
       },
       index,
@@ -100,10 +104,17 @@ export function skinJudgements(s: Scene) {
               Math.max(0, (sliderEnd ? combo : previous) - 1) * ((base / 25) * multiplier),
             );
         }
-        judged++;
-        value += points(s.replay.mode, result, s.replay.version >= 30_000_000);
+        judged += maximum;
+        value += Math.round(points(s.replay.mode, result, lazer) * maximum);
         // Tiny misses reduce accuracy without adding a combo miss.
         if (catchResult !== 'small_tick_miss') counts[result] = counts[result]! + 1;
+      }
+      // Modern heads already contribute their timed grade above. Classic
+      // heads are large ticks, and the tail tick is separate from the grade.
+      if (lazer && sliderPart && (!scored || sliderEnd)) {
+        const weight = sliderEnd ? 10 : sliderPart === 'end' ? 150 : 30;
+        judged += weight;
+        if (sliderEnd ? bonus : result) value += weight;
       }
       const timed = error !== null && result > 0;
       if (timed) {
@@ -128,6 +139,61 @@ export function skinJudgements(s: Scene) {
   );
   cache.set(s.replay, results);
   return results;
+}
+
+/** RankDisplay follows the recording's ruleset, independent of the skin. */
+export function liveRank(
+  mode: number,
+  lazer: boolean,
+  accuracy: number | undefined,
+  counts: readonly number[] = [],
+) {
+  if (accuracy === undefined) return '—';
+  if (accuracy === 1) return 'SS';
+  const [miss = 0, meh = 0, ok = 0, great = 0, good = 0] = counts;
+  if (!lazer && mode <= 1) {
+    const total = miss + meh + ok + great;
+    if (great * 10 > total * 9 && !miss && (mode === 1 || meh * 100 <= total)) return 'S';
+    if (great * 10 > total * (miss ? 9 : 8)) return 'A';
+    if (great * 10 > total * (miss ? 8 : 7)) return 'B';
+    return great * 10 > total * 6 ? 'C' : 'D';
+  }
+  const passes = (limit: number) => (lazer ? accuracy >= limit : accuracy > limit);
+  if (mode === 2) {
+    if (passes(0.98)) return 'S';
+    if (passes(0.94)) return 'A';
+    if (passes(0.9)) return 'B';
+    return passes(0.85) ? 'C' : 'D';
+  }
+  if (passes(0.95)) {
+    if (mode <= 1 && miss) return 'A';
+    if (lazer && mode === 3 && !(miss || meh || ok || good)) return 'SS';
+    return 'S';
+  }
+  if (passes(0.9)) return 'A';
+  if (passes(0.8)) return 'B';
+  return passes(0.7) ? 'C' : 'D';
+}
+
+// Only authored skins that request projections need a full chart maximum.
+// Each cached judgement timeline belongs to a single map and recording.
+const maxima = new WeakMap<Judgement[], number>();
+function projectedAccuracy(
+  s: Scene,
+  results: Judgement[],
+  current: Judgement | undefined,
+  minimum: boolean,
+) {
+  if (!results.length || (s.replay.frames[0]?.[0] ?? Infinity) > (s.map.objects[0]?.time ?? 0))
+    return;
+  let total = maxima.get(results);
+  if (total === undefined) {
+    total = accuracyMaximum(s.map, s.replay) ?? 0;
+    maxima.set(results, total);
+  }
+  const judged = current?.judged ?? 0;
+  if (!total || judged > total) return;
+  return ((current?.value ?? 0) + (minimum ? 0 : total - judged)) / total;
 }
 
 function digits(
@@ -623,22 +689,19 @@ function local(
 ) {
   const { ctx, replay, map, skin } = s;
   const current = results[index - 1];
-  const estimated = current?.judged
+  const accuracy = current?.judged
     ? current.value / current.judged
-    : current?.combo
+    : current?.combo || s.time < (map.objects[0]?.time ?? 0)
       ? 1
       : undefined;
-  const accuracy =
-    estimated !== undefined
-      ? estimated * 100
-      : s.time < (map.objects[0]?.time ?? 0)
-        ? 100
-        : undefined;
   const name = d.name;
   if (name === 'ToolboxPlaybackInfo') {
     if (replay.auto) return;
     const hp = simulatedHealth(replay, s.time);
-    const status = replay.rankedStatus ?? 'Status unknown';
+    const status =
+      replay.rankedStatus === 'Unavailable'
+        ? 'Status unavailable'
+        : (replay.rankedStatus ?? 'Status unknown');
     const stats = [estimateText(replay, s.time), status];
     if (hp != null) stats.push(Math.round(hp * 100) + '% HP');
     paintText(s, d, stats.join(' · '), 21, 375);
@@ -748,16 +811,14 @@ function local(
   } else if (name === 'BeatmapAttributeText') {
     paintText(s, d, beatmapLabel(s, d, end), 32, d.width);
   } else if (name.endsWith('AccuracyCounter')) {
-    // Lazer uses this setting for accuracy projections, not for the suffix.
-    // Achievable min/max require the full scoring state during playback.
     const projection = finite(d.settings.accuracy_display);
-    const value =
-      accuracy === undefined ||
-      (projection !== 0 &&
-        s.time >= (map.objects[0]?.time ?? 0) &&
-        s.time < (replay.frames.at(-1)?.[0] ?? 0))
-        ? '—'
-        : (projection === 2 && !current ? '0.00' : accuracy.toFixed(2)) + '%';
+    const ratio =
+      projection === 0
+        ? accuracy
+        : projection === 1 || projection === 2
+          ? projectedAccuracy(s, results, current, projection === 2)
+          : undefined;
+    const value = ratio === undefined ? '—' : (ratio * 100).toFixed(2) + '%';
     if (name === 'ArgonAccuracyCounter') argonNumber(s, d, value, 'ACCURACY', 38);
     else if (name === 'LegacyAccuracyCounter') {
       ctx.translate(17 * (1 - 2 * d.origin[0]), 9 * (1 - 2 * d.origin[1]));
@@ -792,21 +853,7 @@ function local(
     else if (name.startsWith('Legacy')) digits(s, d, skin.legacy?.comboFont ?? 'score', value, 25);
     else paintText(s, d, value, 25);
   } else if (name.endsWith('RankDisplay')) {
-    const accuracyValue = accuracy ?? 0;
-    const rank =
-      accuracy === undefined
-        ? '—'
-        : accuracyValue === 100
-          ? 'SS'
-          : accuracyValue >= 95
-            ? 'S'
-            : accuracyValue >= 90
-              ? 'A'
-              : accuracyValue >= 80
-                ? 'B'
-                : accuracyValue >= 70
-                  ? 'C'
-                  : 'D';
+    const rank = liveRank(replay.mode, replay.version >= 30_000_000, accuracy, current?.counts);
     paintText(s, d, rank, 27);
   } else if (name.endsWith('PerformancePointsCounter')) {
     const estimate = livePp(replay, s.time);

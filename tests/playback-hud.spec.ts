@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test';
 import { build } from 'vite';
 import type { PaintView } from '../modules/replay-viewer/src/model.ts';
-import { readLazer } from '../modules/replay-viewer/src/skin-layout.ts';
+import { readLazer, type Drawable } from '../modules/replay-viewer/src/skin-layout.ts';
 
 const view: PaintView = {
   map: {
@@ -122,6 +122,37 @@ test('playback keeps simulated score, PP and rate-adjusted UR across completion 
       const seek = at(1000);
       const skin = { ...view.skin, lazer: authored };
       const empty = at(1250, skin);
+      view.replay.rankedStatus = 'Unavailable';
+      const unavailable = at(1250);
+      const counters: Drawable[] = [0, 1, 2, 3].map((mode) => ({
+        name: mode === 3 ? 'DefaultRankDisplay' : 'DefaultAccuracyCounter',
+        anchor: [0, 0],
+        origin: [0, 0],
+        offset: [0, mode * 36],
+        scale: [1, 1],
+        settings: { accuracy_display: mode },
+        rotation: 0,
+        children: [],
+      }));
+      const projected = { ...skin, lazer: { ...authored, hud: [counters] } };
+      const full = at(2000, projected);
+      const rewind = at(1000, projected);
+      // One late 100 and a cut recording. The second circle still belongs
+      // in the projection even after the last recorded frame.
+      paint(ctx, {
+        ...view,
+        time: 1100,
+        skin: projected,
+        replay: {
+          ...view.replay,
+          frames: [
+            [0, 256, 192, 0],
+            [1070, 256, 192, 5],
+            [1080, 256, 192, 0],
+          ],
+        },
+      });
+      const cut = labels.splice(0);
       // The stable canvas moves the playfield down by eight game units,
       // but must still mask the top-left pixel when FL is active.
       const flash = { ...view, replay: { ...view.replay, mods: view.replay.mods | 1024 } };
@@ -184,6 +215,10 @@ test('playback keeps simulated score, PP and rate-adjusted UR across completion 
         cold,
         warm,
         samePixels,
+        unavailable,
+        full,
+        rewind,
+        cut,
         holdClock: labels,
         authoredHasHud: hasPlaybackHud(skin, 0),
         flashlight,
@@ -212,6 +247,10 @@ test('playback keeps simulated score, PP and rate-adjusted UR across completion 
     '— UR',
   ]);
   expect(resultFrames.empty).toEqual([]);
+  expect(resultFrames.unavailable[0]).toBe('≈3.2 pp · Status unavailable');
+  expect(resultFrames.full).toEqual(['100.00%', '100.00%', '100.00%', 'SS']);
+  expect(resultFrames.rewind).toEqual(['100.00%', '100.00%', '50.00%', 'SS']);
+  expect(resultFrames.cut).toEqual(['33.33%', '66.67%', '16.67%', 'D']);
   expect(resultFrames.cold).toBeGreaterThan(0);
   expect(resultFrames.warm).toBe(0);
   expect(resultFrames.samePixels).toBe(true);
