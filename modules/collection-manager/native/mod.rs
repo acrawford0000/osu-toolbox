@@ -184,7 +184,7 @@ impl Session {
         }
     }
     // In Catalog the draft selection is the replacement target, not the candidate.
-    fn selected_song(&self) -> Option<&Beatmap> {
+    fn selected_map(&self) -> Option<&Beatmap> {
         let draft = self.draft();
         let index = draft.selected?;
         if !self
@@ -198,7 +198,7 @@ impl Session {
             Mode::Catalog(items, _) => items.get(index)?,
             _ => &self.metadata.get(draft.entries.get(index)?)?.beatmap,
         };
-        map.has_audio.then_some(map)
+        Some(map)
     }
 
     fn reset(&mut self, mode: Mode) {
@@ -820,9 +820,12 @@ impl Session {
         refresh: bool,
     ) -> impl FnOnce(Toolbox) + Send + 'static + use<> {
         let (rows, total, missing) = self.page();
-        let audio_revision = self
-            .selected_song()
-            .filter(|_| resolved)
+        let selected_map = self.selected_map().filter(|_| resolved);
+        let preview_revision = selected_map
+            .map(|map| map.revision.clone())
+            .unwrap_or_default();
+        let audio_revision = selected_map
+            .filter(|map| map.has_audio)
             .map(|map| map.revision.clone())
             .unwrap_or_default();
         let d = self.draft();
@@ -1090,6 +1093,7 @@ impl Session {
             s.set_missing_count(if resolved { missing as i32 } else { -1 });
             s.set_selected(selected);
             s.set_audio_revision(audio_revision.into());
+            s.set_preview_revision(preview_revision.into());
             s.set_change(change.into());
             s.set_name(name.into());
             s.set_baseline(baseline.into());
@@ -1156,6 +1160,39 @@ struct Job {
     refresh: Arc<BeatmapRefresh>,
 }
 
+pub(crate) fn finish_preview(
+    ui: &Toolbox,
+    revision: &str,
+    position: usize,
+    cancelled: bool,
+    preview: Result<crate::viewer::Preview>,
+) {
+    let s = ui.global::<State>();
+    s.set_previewing(false);
+    s.set_busy(false);
+    if ui.get_route() != "collection-manager"
+        || ui.get_settings_open()
+        || s.get_selected() < 0
+        || s.get_position() as usize != position
+        || s.get_preview_revision() != revision
+    {
+        s.set_status("Preview cancelled.".into());
+        return;
+    }
+    s.set_resume_preview(true);
+    let result = if cancelled {
+        Err("Preview cancelled.")
+    } else {
+        preview.and_then(|preview| preview.open(ui))
+    };
+    if let Err(message) = result {
+        s.set_status(message.into());
+        ui.invoke_focus_page();
+    } else {
+        s.set_status(Default::default());
+    }
+}
+
 fn worker(rx: mpsc::Receiver<Job>, ui: slint::Weak<Toolbox>) {
     let mut session = Session::new();
     let mut store = None::<Store>;
@@ -1164,9 +1201,39 @@ fn worker(rx: mpsc::Receiver<Job>, ui: slint::Weak<Toolbox>) {
         if lease.is_none() {
             lease = toolbox_storage::work().ok();
         }
+        if job.command == "preview" {
+            let result = match (lease.as_ref(), session.selected_map()) {
+                (Some(_), Some(map))
+                    if map.revision == job.hash && !job.stop.load(Ordering::Relaxed) =>
+                {
+                    crate::viewer::Preview::prepare(&map.revision)
+                }
+                _ => Err("Select an installed difficulty and retry."),
+            };
+            if !session.locals.iter().any(Local::dirty) {
+                lease = None;
+            }
+            if ui
+                .upgrade_in_event_loop(move |ui| {
+                    finish_preview(
+                        &ui,
+                        &job.hash,
+                        job.index,
+                        job.stop.load(Ordering::Relaxed),
+                        result,
+                    )
+                })
+                .is_err()
+            {
+                break;
+            }
+            continue;
+        }
         if let Some(song) = job.song {
-            let result = match (lease.as_ref(), store.as_ref(), session.selected_song()) {
-                (Some(_), Some(store), Some(map)) if map.revision == song.revision => {
+            let result = match (lease.as_ref(), store.as_ref(), session.selected_map()) {
+                (Some(_), Some(store), Some(map))
+                    if map.has_audio && map.revision == song.revision =>
+                {
                     crate::music::read_song(&store.profile, map)
                 }
                 _ => Err("Select an installed difficulty and retry."),
@@ -1305,6 +1372,14 @@ pub(crate) fn connect(ui: &Toolbox) {
             return;
         }
         let path = match cmd.as_str() {
+            "preview" => {
+                if s.get_preview_revision().is_empty() || s.get_selected() < 0 { return; }
+                if let Err(message) = crate::viewer::Preview::confirm(&ui) {
+                    s.set_status(message.into());
+                    return;
+                }
+                None
+            }
             "restore" => {
                 if !s.get_restorable() || !s.get_ready() { return; }
                 let detail = format!(
@@ -1380,9 +1455,13 @@ pub(crate) fn connect(ui: &Toolbox) {
                 missing:s.get_missing(),
             }),
             command: cmd.to_string(),
-            index: index as usize,
+            index: if cmd == "preview" { s.get_position() as usize } else { index as usize },
             name: s.get_name().to_string(),
-            hash: if cmd.as_str()=="move" { s.get_destination().to_string() } else { s.get_hash().to_string() },
+            hash: match cmd.as_str() {
+                "move" => s.get_destination(),
+                "preview" => s.get_preview_revision(),
+                _ => s.get_hash(),
+            }.to_string(),
             query: s.get_query().to_string(),
             path,
             stop: stop.clone(),
@@ -1391,7 +1470,8 @@ pub(crate) fn connect(ui: &Toolbox) {
         if tx.try_send(job).is_ok() {
             if song.is_none() {
                 s.set_busy(true);
-                s.set_status("Working…".into());
+                s.set_previewing(cmd == "preview");
+                s.set_status(if cmd == "preview" { "Opening map preview…" } else { "Working…" }.into());
             }
         } else if let Some(song) = song {
             crate::music::finish_song(&ui, &song, Err("Audio unavailable. Retry."));
@@ -1405,7 +1485,7 @@ mod history_tests {
     use super::*;
 
     #[test]
-    fn song_uses_visible_occurrence_or_catalog_candidate_even_without_artwork() {
+    fn preview_uses_visible_occurrence_or_catalog_candidate_even_without_media() {
         let map = |id: &str, has_audio| Beatmap {
             revision: id.into(),
             mode: Some(0),
@@ -1432,21 +1512,23 @@ mod history_tests {
         for index in [0, 1] {
             session.locals[0].draft.selected = Some(index);
             assert_eq!(
-                session.selected_song().map(|m| m.revision.as_str()),
+                session.selected_map().map(|m| m.revision.as_str()),
                 Some("A")
             );
         }
         session.rows.truncate(1);
-        assert!(session.selected_song().is_none());
+        assert!(session.selected_map().is_none());
         session.mode = Mode::Catalog(vec![map("B", true), map("C", false)], 2);
         session.rows = vec![(0, None), (1, None)];
         session.preview.selected = Some(0);
         assert_eq!(
-            session.selected_song().map(|m| m.revision.as_str()),
+            session.selected_map().map(|m| m.revision.as_str()),
             Some("B")
         );
         session.preview.selected = Some(1);
-        assert!(session.selected_song().is_none());
+        let silent = session.selected_map().expect("silent preview");
+        assert_eq!(silent.revision, "C");
+        assert!(!silent.has_audio);
         assert_eq!(session.local().draft.selected, Some(1));
         assert_eq!(session.local().draft.entries, ["A", "A"]);
     }

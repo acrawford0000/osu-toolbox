@@ -98,6 +98,10 @@ export component Toolbox inherits Window {
         else if root.route == "" { layouts.focus(); }
         else if root.route == "lyric-storyboard" { editor.focus(); }
         else if root.route == "replay-viewer" && root.viewer-section == "viewer" { viewer.focus(); }
+        else if root.route == "collection-manager" && CollectionManagerState.resume-preview {
+            CollectionManagerState.resume-preview = false;
+            copies.focus-preview();
+        }
         else if !root.wide && root.show-navigation && !root.drawer { header.focus(); }
         else if root.route == "medal-browser" && MedalBrowserState.selected < 0 { medals.focus(); }
         else if root.route == "replay-manager" { recordings.focus(); }
@@ -179,7 +183,7 @@ export component Toolbox inherits Window {
         root.drawer = false;
         if !root.wide && root.show-navigation { header.focus(); }
     }
-    function navigate(key: string) {
+    public function navigate(key: string) {
         if Draft.srt-open { return; }
         if (Draft.busy || Draft.confirm) && (key == "home" || key == "return") { return; }
         root.drawer = false;

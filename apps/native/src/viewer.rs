@@ -837,37 +837,79 @@ thread_local! {
     static HANDOFF: RefCell<Option<std::sync::mpsc::SyncSender<Request>>> = const { RefCell::new(None) };
 }
 
-pub(crate) fn watch(ui: &Toolbox, path: std::path::PathBuf, key: String) {
+fn confirm_replace(ui: &Toolbox, description: &str) -> Result<(), &'static str> {
     let p = ui.global::<Player>();
     if p.get_loading() {
-        return;
+        return Err("Viewer is busy. Retry.");
     }
     if p.get_duration() > 0.
         && rfd::MessageDialog::new()
             .set_title("Replace the current replay?")
-            .set_description("Open this recording in Replay Viewer?")
+            .set_description(description)
             .set_buttons(rfd::MessageButtons::OkCancel)
             .show()
             != rfd::MessageDialogResult::Ok
     {
-        return;
+        return Err("Opening cancelled.");
     }
-    if HANDOFF.with_borrow(|tx| {
-        tx.as_ref()
-            .is_some_and(|tx| tx.try_send(Request::Watch(path, key)).is_ok())
-    }) {
-        p.set_loading(true);
-        p.set_playing(false);
-        p.set_status("Looking for the matching beatmap revision…".into());
-        if p.get_library_visible() {
-            p.invoke_library(3, 0);
-        }
-        p.set_skin_picker(false);
-        ui.set_viewer_section("viewer".into());
-        ui.set_return_route(ui.get_route());
-        ui.set_route("replay-viewer".into());
-    } else {
-        p.set_status("Busy. Try again.".into());
+    Ok(())
+}
+
+fn handoff(ui: &Toolbox, request: Request, status: &str) -> Result<(), &'static str> {
+    let p = ui.global::<Player>();
+    if p.get_loading()
+        || !HANDOFF.with_borrow(|tx| tx.as_ref().is_some_and(|tx| tx.try_send(request).is_ok()))
+    {
+        return Err("Viewer is busy. Retry.");
+    }
+    p.set_loading(true);
+    p.set_playing(false);
+    p.set_status(status.into());
+    if p.get_library_visible() {
+        p.invoke_library(3, 0);
+    }
+    p.set_skin_picker(false);
+    if p.get_immersive() {
+        p.invoke_fullscreen(false);
+    }
+    ui.set_viewer_section("viewer".into());
+    ui.set_return_route(ui.get_route());
+    ui.set_route("replay-viewer".into());
+    Ok(())
+}
+
+pub(crate) fn watch(ui: &Toolbox, path: std::path::PathBuf, key: String) {
+    if confirm_replace(ui, "Open this recording in Replay Viewer?").is_ok()
+        && let Err(message) = handoff(
+            ui,
+            Request::Watch(path, key),
+            "Looking for the matching beatmap revision…",
+        )
+    {
+        ui.global::<Player>().set_status(message.into());
+    }
+}
+
+pub(crate) struct Preview(Box<Session>);
+
+impl Preview {
+    pub(crate) fn confirm(ui: &Toolbox) -> Result<(), &'static str> {
+        confirm_replace(
+            ui,
+            "Preview this difficulty in Auto? Your collection draft will stay open.",
+        )
+    }
+
+    pub(crate) fn prepare(revision: &str) -> Result<Self, &'static str> {
+        library::installed_chart(&revision.to_ascii_lowercase()).map(|s| Self(Box::new(s)))
+    }
+
+    pub(crate) fn open(self, ui: &Toolbox) -> Result<(), &'static str> {
+        handoff(
+            ui,
+            Request::Library(Box::new(library::Selection::Play(self.0))),
+            "Opening Auto preview…",
+        )
     }
 }
 

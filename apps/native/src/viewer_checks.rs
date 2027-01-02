@@ -10,6 +10,91 @@ fn sample_map(dir: &tempfile::TempDir) -> PathBuf {
     path
 }
 
+#[test]
+fn collection_auto_returns_to_unsaved_occurrence_and_preview_focus()
+-> Result<(), Box<dyn std::error::Error>> {
+    use crate::collection_manager::finish_preview;
+    use slint::platform::{Key, update_timers_and_animations};
+    let dir = tempfile::tempdir()?;
+    let map = sample_map(&dir);
+    let revision = format!("{:x}", md5::compute(MAP));
+    let prepare = || {
+        let mut session = None;
+        load_fixture(&mut session, map.clone(), &[]).expect("fixture");
+        Preview(Box::new(session.expect("silent Auto")))
+    };
+    let ui = crate::smoke::headless()?;
+    ui.set_standalone(true);
+    ui.set_route("collection-manager".into());
+    ui.show()?;
+    let s = ui.global::<crate::CollectionManagerState>();
+    s.set_dirty(true);
+    s.set_name("Unsaved".into());
+    s.set_query("Train".into());
+    s.set_page_index(2);
+    s.set_position(42);
+    s.set_selected(1);
+    s.set_preview_revision(revision.as_str().into());
+    crate::navigation::connect(&ui);
+    update_timers_and_animations();
+    let (tx, rx) = std::sync::mpsc::sync_channel(1);
+    HANDOFF.set(Some(tx));
+    let p = ui.global::<Player>();
+    finish_preview(&ui, &revision, 41, false, Ok(prepare()));
+    finish_preview(&ui, &revision, 42, true, Ok(prepare()));
+    finish_preview(&ui, &revision, 42, false, Err("Missing map."));
+    assert_eq!(s.get_status(), "Missing map.");
+    p.set_loading(true);
+    finish_preview(&ui, &revision, 42, false, Ok(prepare()));
+    assert_eq!(ui.get_route(), "collection-manager");
+    assert!(rx.try_recv().is_err());
+    p.set_loading(false);
+    s.set_busy(true);
+    s.set_previewing(true);
+    finish_preview(&ui, &revision, 42, false, Ok(prepare()));
+    let Request::Library(selection) = rx.try_recv()? else {
+        panic!("expected library preview")
+    };
+    let mut active = None;
+    selection.apply(&mut active)?;
+    let active = active.expect("map opened");
+    assert_eq!(active.hash, revision);
+    assert!(active.frames.is_empty());
+    assert_eq!(ui.get_route(), "replay-viewer");
+    assert_eq!(ui.get_return_route(), "collection-manager");
+    p.set_loading(false);
+    update_timers_and_animations();
+    ui.global::<crate::ScoreExplorerState>().invoke_traverse(-1);
+    update_timers_and_animations();
+    assert_eq!(ui.get_route(), "collection-manager");
+    assert!(s.get_dirty() && !s.get_busy());
+    assert_eq!(s.get_name(), "Unsaved");
+    assert_eq!(s.get_query(), "Train");
+    assert_eq!(
+        (s.get_page_index(), s.get_position(), s.get_selected()),
+        (2, 42, 1)
+    );
+    let invoked = std::rc::Rc::new(std::cell::Cell::new(false));
+    let triggered = invoked.clone();
+    s.on_run(move |cmd, _| triggered.set(cmd == "preview"));
+    crate::smoke::key(&ui, Key::Return.into());
+    assert!(invoked.get(), "focus should be on Preview map");
+    ui.global::<crate::ScoreExplorerState>().invoke_traverse(1);
+    update_timers_and_animations();
+    assert_eq!(ui.get_route(), "replay-viewer");
+    p.set_playing(true);
+    ui.invoke_navigate("return".into());
+    update_timers_and_animations();
+    assert_eq!(ui.get_route(), "collection-manager");
+    assert!(s.get_dirty() && !p.get_playing());
+    assert_eq!(s.get_position(), 42);
+    invoked.set(false);
+    crate::smoke::key(&ui, Key::Return.into());
+    assert!(invoked.get(), "rail return should restore preview focus");
+    HANDOFF.set(None);
+    Ok(())
+}
+
 // Stable envelope around the decoder suite's synthetic frame stream.
 pub(super) fn recording(dir: &tempfile::TempDir, mode: u8, mods: u32, chart: &[u8]) -> PathBuf {
     let mut bytes = vec![mode];

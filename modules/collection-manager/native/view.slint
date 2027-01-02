@@ -28,6 +28,9 @@ export global CollectionManagerState {
     in-out property <string> selection;
     in-out property <string> candidate;
     in-out property <string> audio-revision;
+    in-out property <string> preview-revision;
+    in-out property <bool> previewing;
+    in-out property <bool> resume-preview;
     in-out property <[string]> options;
     in-out property <int> option: -1;
     in-out property <[string]> rows;
@@ -171,6 +174,8 @@ component Review inherits Rectangle {
 }
 
 component Entries inherits Panel {
+    public function focus-preview() { preview.focus(); }
+    private property <bool> separate-summary: self.width < (CollectionManagerState.collapsed ? 516px : 428px);
     private property <bool> catalog: CollectionManagerState.mode == "catalog";
     VerticalLayout {
         padding: 14px; spacing: 10px;
@@ -184,15 +189,21 @@ component Entries inherits Panel {
                 clicked => { CollectionManagerState.send("missing"); }
             }
         }
+        if root.separate-summary: Note { text: CollectionManagerState.summary; }
         HorizontalLayout {
             spacing: 6px;
-            Note { text: CollectionManagerState.summary; horizontal-stretch: 1; }
+            if !root.separate-summary: Note { text: CollectionManagerState.summary; horizontal-stretch: 1; }
             Action {
                 label: MusicState.loading-song(CollectionManagerState.audio-revision) ? "Loading…"
                     : CollectionManagerState.selected >= 0 && CollectionManagerState.audio-revision == "" ? (CollectionManagerState.missing-count < 0 ? "Unavailable" : "No audio")
                     : MusicState.playing && MusicState.revision != "" && MusicState.revision == CollectionManagerState.audio-revision ? "Pause song" : "Play song";
                 enabled: !CollectionManagerState.busy && !MusicState.loading && CollectionManagerState.audio-revision != "";
                 clicked => { CollectionManagerState.send("audio"); }
+            }
+            preview := Action {
+                label: "Preview map";
+                enabled: !CollectionManagerState.busy && CollectionManagerState.preview-revision != "";
+                clicked => { CollectionManagerState.send("preview"); }
             }
             if CollectionManagerState.collapsed: Action { label: "Expand all"; clicked => { CollectionManagerState.send("expand"); } }
         }
@@ -298,6 +309,11 @@ component Toolbar inherits Rectangle {
 }
 
 export component CollectionManagerView inherits Rectangle {
+    public function focus-preview() { entries.focus-preview(); }
+    private property <bool> showing: self.visible;
+    changed showing => {
+        if !self.showing && CollectionManagerState.previewing { CollectionManagerState.cancel(); }
+    }
     preferred-width: 960px; preferred-height: 720px;
     background: Palette.bg;
     private property <bool> wide: self.width >= 785px;
@@ -355,7 +371,7 @@ export component CollectionManagerView inherits Rectangle {
                     ? clamp(self.visible-height - 180px, 336px, 450px) : 450px;
                 content-width: self.visible-width;
                 content-height: max(self.visible-height, root.wide ? (CollectionManagerState.saved ? 566px : 478px) : 1040px);
-                Entries {
+                entries := Entries {
                     x: 0px; y: 0px;
                     width: root.wide ? parent.width - root.side - 16px : parent.width;
                     height: root.wide ? parent.height : parent.list-height;

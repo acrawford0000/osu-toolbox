@@ -83,6 +83,10 @@ impl Page {
         }
         ui.set_route(self.route);
         ui.set_return_route(self.return_route);
+        if ui.get_route() == "replay-viewer" && ui.get_return_route() == "collection-manager" {
+            ui.global::<CollectionManagerState>()
+                .set_resume_preview(true);
+        }
         ui.set_viewer_section(self.section);
         ui.set_settings_open(self.settings);
         match self.content {
